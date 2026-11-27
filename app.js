@@ -1,7 +1,7 @@
 // ============================================================
 // CONFIGURATION: Paste your Google Apps Script Web App URL here
 // ============================================================
-const API_URL = "PASTE_YOUR_GOOGLE_APPS_SCRIPT_URL_HERE";
+const API_URL = "https://script.google.com/macros/s/AKfycbzmRVz-AlJRc8M9n0jZllyoxurK5Wyd2Rr7SpaM6OvKWNPrFusyeZ93isCoR5Fh68GcXg/exec";
 
 // LocalStorage Keys
 const STORAGE_KEY = "fbc_access_key";
