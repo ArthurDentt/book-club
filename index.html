@@ -17,7 +17,12 @@
         <span id="status-spinner" class="spinner hidden"></span>
       </div>
       <nav id="top-nav" class="top-nav hidden">
-        <span id="nav-user" class="glow-gold"></span>
+        <div class="user-color-group">
+          <button type="button" id="nav-user" class="nav-user-btn" title="Click to change name glow color">
+            <span id="nav-user-text" class="name-yellow"></span>
+          </button>
+          <button type="button" id="btn-name-color" class="cmd-btn color-toggle-btn" title="Change name color">[yellow]</button>
+        </div>
         <button id="btn-nav-books" class="cmd-btn">[ Books ]</button>
         <button id="btn-logout" class="cmd-btn cmd-danger">[ Log Out ]</button>
       </nav>
@@ -94,30 +99,23 @@
           </div>
         </div>
 
-        <!-- Spoiler Shield Controls -->
-        <div class="spoiler-bar sub-panel">
-          <form id="page-filter-form" class="inline-form">
-            <label for="current-page-input" class="glow-gold bold">Current Page Progress:</label>
-            <input type="number" id="current-page-input" min="0" value="0" class="short-input" />
-            <button type="submit" class="cmd-btn bold">[ Set Page ]</button>
-          </form>
-          <div class="spoiler-meta">
-            <span id="spoiler-status" class="dim"></span>
-            <button id="btn-toggle-sort" class="cmd-btn">[ Sort: Latest Page First ]</button>
-          </div>
+        <!-- 1. Book Reviews Summary (Very Top) -->
+        <div id="reviews-bar" class="reviews-bar">
+          <span class="dim bold">Reviews:</span>
+          <div id="reviews-list" class="reviews-list"></div>
         </div>
 
-        <!-- Post New Thought -->
+        <!-- 2. Post New Thought (Log a thought) -->
         <form id="comment-form" class="sub-panel">
           <h3 class="glow-green">&gt; Log a Thought</h3>
           <div class="inline-inputs">
             <div class="form-row compact">
-              <label for="comment-author">Name:</label>
-              <input type="text" id="comment-author" required class="med-input" />
+              <span class="dim">Posting as:</span>
+              <span id="comment-author-display" class="bold name-yellow"></span>
             </div>
             <div class="form-row compact">
               <label for="comment-page">Page #:</label>
-              <input type="number" id="comment-page" min="1" required class="short-input" />
+              <input type="text" id="comment-page" inputmode="numeric" pattern="[0-9]*" required class="short-input" />
             </div>
           </div>
           <div class="form-row">
@@ -128,8 +126,44 @@
           </div>
         </form>
 
-        <!-- Comments Feed -->
+        <!-- 3. Spoiler Shield Controls -->
+        <div class="spoiler-bar sub-panel">
+          <form id="page-filter-form" class="inline-form">
+            <label for="current-page-input" class="glow-gold bold">Show Comments Up To:</label>
+            <input type="text" id="current-page-input" inputmode="numeric" pattern="[0-9]*" value="0" class="short-input" />
+            <button type="submit" class="cmd-btn bold">[ Set Page ]</button>
+          </form>
+          <div class="spoiler-meta">
+            <span id="spoiler-status" class="dim"></span>
+            <button id="btn-toggle-sort" class="cmd-btn">[ Sort: Latest Page First ]</button>
+          </div>
+        </div>
+
+        <!-- 4. Comments Feed -->
         <div id="comments-feed" class="comments-feed"></div>
+
+        <!-- 5. Leave a Review (Very Bottom) -->
+        <form id="review-form" class="sub-panel review-panel">
+          <h3 class="glow-green">&gt; Leave a Review</h3>
+          <div class="inline-inputs">
+            <div class="form-row compact">
+              <span class="dim">Reviewing as:</span>
+              <span id="review-author-display" class="bold name-yellow"></span>
+            </div>
+          </div>
+          <div class="rating-picker" id="rating-picker">
+            <span class="dim">Rating:</span>
+            <button type="button" class="cmd-btn rating-btn" data-rating="0">[ 0* ]</button>
+            <button type="button" class="cmd-btn rating-btn" data-rating="1">[ * ]</button>
+            <button type="button" class="cmd-btn rating-btn" data-rating="2">[ ** ]</button>
+            <button type="button" class="cmd-btn rating-btn" data-rating="3">[ *** ]</button>
+            <button type="button" class="cmd-btn rating-btn" data-rating="4">[ **** ]</button>
+            <button type="button" class="cmd-btn rating-btn" data-rating="5">[ ***** ]</button>
+          </div>
+          <div class="form-actions">
+            <button type="submit" id="btn-submit-review" class="cmd-btn bold">[ Save Review ]</button>
+          </div>
+        </form>
       </section>
     </main>
 
