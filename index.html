@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>~/family-book-club</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="terminal-container">
+    <header class="terminal-header">
+      <div class="brand">
+        <span class="glow-green bold">~/family-book-club$</span>
+        <span id="status-spinner" class="spinner hidden"></span>
+      </div>
+      <nav id="top-nav" class="top-nav hidden">
+        <span id="nav-user" class="glow-gold"></span>
+        <button id="btn-nav-books" class="cmd-btn">[ Books ]</button>
+        <button id="btn-logout" class="cmd-btn cmd-danger">[ Log Out ]</button>
+      </nav>
+    </header>
+
+    <main>
+      <!-- Global Status / Error Banner -->
+      <div id="global-msg" class="msg-box hidden"></div>
+
+      <!-- VIEW 1: LOGIN -->
+      <section id="login-view" class="panel">
+        <h1 class="glow-white">--- Family Book Club Terminal ---</h1>
+        <p class="dim">Spoiler-free reading notes. Enter the shared family access key to continue.</p>
+
+        <form id="login-form" class="terminal-form">
+          <div class="form-row">
+            <label for="login-name">Your Name:</label>
+            <input type="text" id="login-name" placeholder="e.g. Mom, Alex" required autocomplete="name" />
+          </div>
+          <div class="form-row">
+            <label for="login-key">Access Key:</label>
+            <input type="password" id="login-key" placeholder="********" required />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="cmd-btn bold">[ Authenticate ]</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- VIEW 2: BOOK SELECTOR -->
+      <section id="books-view" class="panel hidden">
+        <div class="section-bar">
+          <h2 class="glow-white">--- Select a Book ---</h2>
+          <div>
+            <button id="btn-refresh-books" class="cmd-btn">[ Refresh ]</button>
+            <button id="btn-toggle-add-book" class="cmd-btn">[ + Add Book ]</button>
+          </div>
+        </div>
+
+        <!-- Add Book Form (Collapsible) -->
+        <form id="add-book-form" class="sub-panel hidden">
+          <h3 class="glow-green">&gt; Register New Book</h3>
+          <div class="form-row">
+            <label for="new-book-title">Title:</label>
+            <input type="text" id="new-book-title" required placeholder="Project Hail Mary" />
+          </div>
+          <div class="form-row">
+            <label for="new-book-author">Author:</label>
+            <input type="text" id="new-book-author" required placeholder="Andy Weir" />
+          </div>
+          <div class="form-row">
+            <label for="new-book-pages">Total Pages:</label>
+            <input type="number" id="new-book-pages" min="1" placeholder="496" />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="cmd-btn bold">[ Save Book ]</button>
+            <button type="button" id="btn-cancel-add-book" class="cmd-btn">[ Cancel ]</button>
+          </div>
+        </form>
+
+        <ul id="book-list" class="book-list"></ul>
+      </section>
+
+      <!-- VIEW 3: READING / COMMENTS VIEW -->
+      <section id="reading-view" class="panel hidden">
+        <div class="section-bar">
+          <div>
+            <h2 id="active-book-title" class="glow-white"></h2>
+            <p id="active-book-meta" class="dim"></p>
+          </div>
+          <div>
+            <button id="btn-refresh-comments" class="cmd-btn">[ Refresh ]</button>
+            <button id="btn-back-books" class="cmd-btn">[ &lt;- Books ]</button>
+          </div>
+        </div>
+
+        <!-- Spoiler Shield Controls -->
+        <div class="spoiler-bar sub-panel">
+          <form id="page-filter-form" class="inline-form">
+            <label for="current-page-input" class="glow-gold bold">Current Page Progress:</label>
+            <input type="number" id="current-page-input" min="0" value="0" class="short-input" />
+            <button type="submit" class="cmd-btn bold">[ Set Page ]</button>
+          </form>
+          <div class="spoiler-meta">
+            <span id="spoiler-status" class="dim"></span>
+            <button id="btn-toggle-sort" class="cmd-btn">[ Sort: Latest Page First ]</button>
+          </div>
+        </div>
+
+        <!-- Post New Thought -->
+        <form id="comment-form" class="sub-panel">
+          <h3 class="glow-green">&gt; Log a Thought</h3>
+          <div class="inline-inputs">
+            <div class="form-row compact">
+              <label for="comment-author">Name:</label>
+              <input type="text" id="comment-author" required class="med-input" />
+            </div>
+            <div class="form-row compact">
+              <label for="comment-page">Page #:</label>
+              <input type="number" id="comment-page" min="1" required class="short-input" />
+            </div>
+          </div>
+          <div class="form-row">
+            <textarea id="comment-text" rows="3" required placeholder="Write what you're thinking at this point in the book..."></textarea>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="cmd-btn bold">[ + Post Thought ]</button>
+          </div>
+        </form>
+
+        <!-- Comments Feed -->
+        <div id="comments-feed" class="comments-feed"></div>
+      </section>
+    </main>
+
+    <footer class="terminal-footer dim">
+      <span>&gt; Spoiler-Shield Terminal v1.0 | Hosted on GitHub Pages | DB: Google Sheets</span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
