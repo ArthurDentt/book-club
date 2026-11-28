@@ -149,6 +149,20 @@ h1, h2, h3 {
   cursor: wait;
 }
 
+.cmd-small {
+  font-size: 0.85em;
+}
+
+.cmd-dim {
+  color: var(--dim);
+}
+
+.cmd-dim:hover,
+.cmd-dim:focus {
+  color: var(--white);
+  text-shadow: 0 0 6px rgba(255, 255, 255, 0.5);
+}
+
 .cmd-danger {
   color: var(--red);
 }
@@ -179,27 +193,39 @@ h1, h2, h3 {
   margin-bottom: 12px;
 }
 
+.book-group-heading {
+  margin: 22px 0 6px 0;
+  font-size: 1em;
+  font-weight: 700;
+}
+
 .hidden {
   display: none !important;
 }
 
-/* Reviews Summary Bar */
-.reviews-bar {
+/* Reviews & Family Progress Summary Bars */
+.summary-bars {
+  border-top: 1px dashed var(--border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.meta-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px 12px;
-  padding: 8px 0 4px;
-  border-top: 1px dashed var(--border);
 }
 
-.reviews-list {
+.badge-list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 10px;
 }
 
-.review-badge {
+.meta-badge {
   white-space: nowrap;
 }
 
@@ -258,14 +284,32 @@ textarea:focus {
   width: 90px;
 }
 
-.med-input {
-  width: 160px;
-}
-
 .form-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-top: 4px;
+}
+
+.md-hint {
+  font-size: 0.78em;
+}
+
+.status-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-choice-btn {
+  color: var(--dim);
+}
+
+.status-choice-btn.selected {
+  color: var(--green-bright);
+  font-weight: 700;
+  text-shadow: 0 0 8px rgba(153, 255, 153, 0.75);
 }
 
 /* Leave a Review Picker */
@@ -315,7 +359,7 @@ textarea:focus {
 .book-list {
   list-style: none;
   padding: 0;
-  margin: 12px 0;
+  margin: 4px 0 14px;
 }
 
 .book-item {
@@ -332,10 +376,42 @@ textarea:focus {
   background-color: rgba(255, 255, 255, 0.02);
 }
 
+.book-item.book-completed {
+  opacity: 0.8;
+}
+
 .book-title-btn {
   text-align: left;
   font-weight: 700;
   font-size: 1.05em;
+}
+
+.book-right-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.vote-btn {
+  color: var(--dim);
+  border: 1px dashed var(--border);
+  padding: 1px 6px;
+}
+
+.vote-btn:hover,
+.vote-btn:focus {
+  color: var(--gold);
+  border-color: var(--gold);
+  text-shadow: 0 0 6px rgba(255, 255, 102, 0.6);
+}
+
+.vote-btn.voted {
+  color: var(--gold);
+  font-weight: 700;
+  border-color: var(--gold);
+  background-color: rgba(255, 255, 102, 0.08);
+  text-shadow: 0 0 8px rgba(255, 255, 102, 0.75);
 }
 
 /* Spoiler Bar */
@@ -349,12 +425,18 @@ textarea:focus {
   font-size: 0.9em;
 }
 
-/* Comments Feed */
+/* Comments Feed & Threading */
 .comments-feed {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   margin-top: 18px;
+}
+
+.comment-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .comment-card {
@@ -362,10 +444,16 @@ textarea:focus {
   padding: 6px 0 6px 14px;
 }
 
+.comment-reply {
+  margin-left: 24px;
+  border-left: 2px dashed var(--border);
+  padding: 4px 0 4px 12px;
+}
+
 .comment-header {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 10px;
   align-items: baseline;
   margin-bottom: 4px;
   font-size: 0.92em;
@@ -382,10 +470,164 @@ textarea:focus {
   font-weight: 700;
 }
 
+.new-badge {
+  color: var(--green-bright);
+  font-weight: 700;
+  font-size: 0.82em;
+  text-shadow: 0 0 7px rgba(0, 255, 0, 0.75);
+}
+
+.comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 8px;
+}
+
+.reactions-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.react-btn {
+  background: transparent;
+  border: 1px dashed var(--border);
+  font-family: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+  padding: 1px 6px;
+  color: var(--dim);
+  transition: filter 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.react-btn:hover,
+.react-btn:focus {
+  outline: none;
+  filter: brightness(1.2);
+}
+
+.react-btn.reacted {
+  border-style: solid;
+  background-color: rgba(255, 255, 255, 0.06);
+  font-weight: 700;
+}
+
+.react-btn.react-plus1 {
+  color: #ffff66;
+  text-shadow: 0 0 6px rgba(255, 255, 102, 0.6);
+}
+
+.react-btn.react-plus1.reacted {
+  border-color: rgba(255, 255, 102, 0.7);
+}
+
+.react-btn.react-bang {
+  color: #ff5555;
+  text-shadow: 0 0 6px rgba(255, 85, 85, 0.7);
+}
+
+.react-btn.react-bang.reacted {
+  border-color: rgba(255, 85, 85, 0.7);
+}
+
+.react-btn.react-lol.reacted {
+  border-color: rgba(204, 119, 255, 0.75);
+}
+
+.react-count {
+  color: var(--text);
+  margin-left: 4px;
+}
+
+.inline-sub-form {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px dashed var(--border);
+  background-color: #0b0b1d;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Markdown Styling inside Comments */
 .comment-body {
-  white-space: pre-wrap;
+  white-space: normal;
   word-break: break-word;
   color: var(--text);
+}
+
+.comment-body .md-p {
+  margin: 0 0 8px 0;
+}
+
+.comment-body .md-p:last-child {
+  margin-bottom: 0;
+}
+
+.comment-body strong {
+  color: var(--white);
+  font-weight: 700;
+}
+
+.comment-body em {
+  color: #e2e2ff;
+  font-style: italic;
+}
+
+.comment-body del {
+  color: var(--dim);
+}
+
+.comment-body .md-heading {
+  color: var(--white);
+  font-weight: 700;
+  text-shadow: 0 0 5px rgba(255, 255, 255, 0.3);
+  margin: 6px 0;
+}
+
+.comment-body .md-quote {
+  margin: 6px 0;
+  padding: 4px 10px;
+  border-left: 2px solid var(--gold);
+  background-color: rgba(255, 255, 102, 0.04);
+  color: #bbbbd6;
+  font-style: italic;
+}
+
+.comment-body .md-list {
+  margin: 4px 0 8px 0;
+  padding-left: 22px;
+}
+
+.comment-body .md-code {
+  background-color: #080814;
+  border: 1px solid var(--border);
+  padding: 1px 5px;
+  color: var(--green-bright);
+  font-size: 0.92em;
+}
+
+.comment-body .md-codeblock {
+  margin: 6px 0;
+  padding: 8px 10px;
+  background-color: #080814;
+  border: 1px solid var(--border);
+  color: var(--green-bright);
+  overflow-x: auto;
+  font-size: 0.9em;
+}
+
+.comment-body .md-link {
+  color: #55bbff;
+  text-decoration: underline;
+}
+
+.comment-body .md-link:hover {
+  color: #99ddff;
+  text-shadow: 0 0 6px rgba(85, 187, 255, 0.6);
 }
 
 .terminal-footer {

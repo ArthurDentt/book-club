@@ -52,19 +52,24 @@
         </form>
       </section>
 
-      <!-- VIEW 2: BOOK SELECTOR -->
+      <!-- VIEW 2: BOOK SELECTOR & UP NEXT POLL -->
       <section id="books-view" class="panel hidden">
         <div class="section-bar">
-          <h2 class="glow-white">--- Select a Book ---</h2>
+          <h2 class="glow-white">--- Library &amp; Up Next Poll ---</h2>
           <div>
             <button id="btn-refresh-books" class="cmd-btn">[ Refresh ]</button>
-            <button id="btn-toggle-add-book" class="cmd-btn">[ + Add Book ]</button>
+            <button id="btn-toggle-add-book" class="cmd-btn">[ + Add / Nominate Book ]</button>
           </div>
         </div>
 
-        <!-- Add Book Form (Collapsible) -->
+        <!-- Add / Nominate Book Form (Collapsible) -->
         <form id="add-book-form" class="sub-panel hidden">
-          <h3 class="glow-green">&gt; Register New Book</h3>
+          <h3 class="glow-green">&gt; Add or Nominate a Book</h3>
+          <div class="status-picker">
+            <span class="dim">List as:</span>
+            <button type="button" class="cmd-btn status-choice-btn selected" data-status="Up Next">[ Up Next (Nomination) ]</button>
+            <button type="button" class="cmd-btn status-choice-btn" data-status="Active">[ Active Reading ]</button>
+          </div>
           <div class="form-row">
             <label for="new-book-title">Title:</label>
             <input type="text" id="new-book-title" required placeholder="Project Hail Mary" />
@@ -78,12 +83,21 @@
             <input type="number" id="new-book-pages" min="1" placeholder="496" />
           </div>
           <div class="form-actions">
-            <button type="submit" class="cmd-btn bold">[ Save Book ]</button>
+            <button type="submit" id="btn-save-book" class="cmd-btn bold">[ Nominate Book ]</button>
             <button type="button" id="btn-cancel-add-book" class="cmd-btn">[ Cancel ]</button>
           </div>
         </form>
 
-        <ul id="book-list" class="book-list"></ul>
+        <h3 class="book-group-heading glow-green">&gt; Currently Reading</h3>
+        <ul id="active-book-list" class="book-list"></ul>
+
+        <h3 class="book-group-heading glow-gold">&gt; Up Next Poll (Nominations)</h3>
+        <ul id="up-next-list" class="book-list"></ul>
+
+        <div id="completed-section" class="hidden">
+          <h3 class="book-group-heading dim">&gt; Completed</h3>
+          <ul id="completed-book-list" class="book-list"></ul>
+        </div>
       </section>
 
       <!-- VIEW 3: READING / COMMENTS VIEW -->
@@ -99,10 +113,16 @@
           </div>
         </div>
 
-        <!-- 1. Book Reviews Summary (Very Top) -->
-        <div id="reviews-bar" class="reviews-bar">
-          <span class="dim bold">Reviews:</span>
-          <div id="reviews-list" class="reviews-list"></div>
+        <!-- 1. Book Reviews & Family Progress Summary (Very Top) -->
+        <div class="summary-bars">
+          <div id="reviews-bar" class="meta-bar">
+            <span class="dim bold">Reviews:</span>
+            <div id="reviews-list" class="badge-list"></div>
+          </div>
+          <div id="progress-bar" class="meta-bar">
+            <span class="dim bold">Reading:</span>
+            <div id="progress-list" class="badge-list"></div>
+          </div>
         </div>
 
         <!-- 2. Post New Thought (Log a thought) -->
@@ -120,6 +140,7 @@
           </div>
           <div class="form-row">
             <textarea id="comment-text" rows="3" required placeholder="Write what you're thinking at this point in the book..."></textarea>
+            <span class="dim md-hint">Markdown: **bold**, *italic*, &gt; quote, `code`, - list, [link](https://...)</span>
           </div>
           <div class="form-actions">
             <button type="submit" class="cmd-btn bold">[ + Post Thought ]</button>
@@ -168,7 +189,7 @@
     </main>
 
     <footer class="terminal-footer dim">
-      <span>&gt; Spoiler-Shield Terminal v1.0 | Hosted on GitHub Pages | DB: Google Sheets</span>
+      <span>&gt; Spoiler-Shield Terminal v1.3 | Hosted on GitHub Pages | DB: Google Sheets</span>
     </footer>
   </div>
 
