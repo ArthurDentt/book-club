@@ -1,7 +1,14 @@
 // ============================================================
-// CONFIGURATION: Paste your Google Apps Script Web App URL here
+// CONFIGURATION: Google Apps Script Web App URLs
 // ============================================================
-const API_URL = "https://script.google.com/macros/s/AKfycbzmRVz-AlJRc8M9n0jZllyoxurK5Wyd2Rr7SpaM6OvKWNPrFusyeZ93isCoR5Fh68GcXg/exec";
+// The real backend, used by the hosted site.
+const PROD_API_URL = "https://script.google.com/macros/s/AKfycbzmRVz-AlJRc8M9n0jZllyoxurK5Wyd2Rr7SpaM6OvKWNPrFusyeZ93isCoR5Fh68GcXg/exec";
+// A copy of the backend for local previews, so testing never touches the real sheet (see README).
+const TEST_API_URL = "PASTE_YOUR_TEST_WEB_APP_URL_HERE";
+
+// Local previews (localhost, or opening index.html directly) always use the test backend.
+const IS_LOCAL = ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname);
+const API_URL = IS_LOCAL ? TEST_API_URL : PROD_API_URL;
 
 // LocalStorage Keys
 const STORAGE_KEY = "fbc_access_key";
@@ -9,6 +16,7 @@ const STORAGE_NAME = "fbc_user_name";
 const STORAGE_COLOR = "fbc_name_color";
 const STORAGE_PROGRESS = "fbc_page_progress";
 const STORAGE_LAST_SEEN = "fbc_last_seen";
+const STORAGE_LAST_SEEN_PAGE = "fbc_last_seen_page";
 const STORAGE_SORT = "fbc_sort_newest";
 
 const NAME_COLORS = ["yellow", "red", "blue", "green", "purple", "rainbow"];
@@ -30,10 +38,13 @@ const state = {
   editingCommentId: null,
   replyingToCommentId: null,
   confirmDeleteId: null,
+  replyDrafts: {},
+  editDrafts: {},
   sessionCutoff: null,
   sortNewestFirst: localStorage.getItem(STORAGE_SORT) !== "false",
   progress: JSON.parse(localStorage.getItem(STORAGE_PROGRESS) || "{}"),
-  lastSeen: JSON.parse(localStorage.getItem(STORAGE_LAST_SEEN) || "{}")
+  lastSeen: JSON.parse(localStorage.getItem(STORAGE_LAST_SEEN) || "{}"),
+  lastSeenPage: JSON.parse(localStorage.getItem(STORAGE_LAST_SEEN_PAGE) || "{}")
 };
 
 // DOM Elements
@@ -165,15 +176,61 @@ function updateRatingButtons() {
   });
 }
 
-function isCommentNew(comment, cutoffIso) {
-  if (!cutoffIso) return false;
+// Cutoff = when you last looked at a book, plus the furthest page you had unlocked then.
+// Older entries may have no page recorded; those fall back to time-only.
+function getSeenCutoff(bookId) {
+  const id = String(bookId);
+  const time = state.lastSeen[id];
+  if (!time) return null;
+  const page = state.lastSeenPage[id];
+  return { time, page: page === undefined ? null : Number(page) };
+}
+
+function markBookSeen(bookId) {
+  const id = String(bookId);
+  const currentPage = Number(state.progress[id] ?? 0);
+  state.lastSeen[id] = new Date().toISOString();
+  state.lastSeenPage[id] = Math.max(Number(state.lastSeenPage[id] ?? 0), currentPage);
+  localStorage.setItem(STORAGE_LAST_SEEN, JSON.stringify(state.lastSeen));
+  localStorage.setItem(STORAGE_LAST_SEEN_PAGE, JSON.stringify(state.lastSeenPage));
+}
+
+// New = posted since your last visit, or past the page you had unlocked then
+// (so comments that were hidden as spoilers still get flagged once you catch up).
+function isCommentNew(comment, cutoff) {
+  if (!cutoff) return false;
   if (String(comment.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase()) {
     return false;
   }
   const cTime = new Date(comment.timestamp).getTime();
-  const cutTime = new Date(cutoffIso).getTime();
-  if (isNaN(cTime) || isNaN(cutTime)) return false;
-  return cTime > cutTime;
+  const cutTime = new Date(cutoff.time).getTime();
+  if (!isNaN(cTime) && !isNaN(cutTime) && cTime > cutTime) return true;
+  return cutoff.page !== null && Number(comment.page_number) > cutoff.page;
+}
+
+// Prevents double-submits: ignores repeat clicks for the same action while its request is in flight.
+const pendingActions = new Set();
+async function runOnce(actionKey, button, fn) {
+  if (pendingActions.has(actionKey)) return;
+  pendingActions.add(actionKey);
+  if (button) button.disabled = true;
+  try {
+    await fn();
+  } finally {
+    pendingActions.delete(actionKey);
+    if (button) button.disabled = false;
+  }
+}
+
+function normalizeStatus(status) {
+  const s = String(status || "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (s === "completed") return "Completed";
+  if (s === "up next") return "Up Next";
+  return "Active";
+}
+
+function normalizeBook(book) {
+  return { ...book, status: normalizeStatus(book.status) };
 }
 
 // --- Safe Markdown Renderer ---
@@ -297,7 +354,11 @@ function renderMarkdown(rawText) {
 // --- API Communication ---
 async function apiRequest(action, data = {}) {
   if (!API_URL || API_URL.includes("PASTE_YOUR")) {
-    throw new Error("API_URL is not configured yet in app.js.");
+    throw new Error(
+      IS_LOCAL
+        ? "Local preview needs a test backend: set TEST_API_URL in app.js (see README)."
+        : "PROD_API_URL is not configured yet in app.js."
+    );
   }
 
   setLoading(true);
@@ -351,15 +412,30 @@ function showView(viewName) {
 // --- Data Loading ---
 async function loadAllData() {
   const data = await apiRequest("fetchData");
-  state.books = data.books || [];
+  state.books = (data.books || []).map(normalizeBook);
   state.comments = data.comments || [];
   state.reviews = data.reviews || [];
   state.serverProgress = data.progress || [];
   state.votes = data.votes || [];
+  syncProgressFromServer();
   renderBooks();
   if (state.activeBookId) {
     renderReadingView();
   }
+}
+
+// The server copy of your progress is the latest one saved from any device, so it wins over
+// this browser's localStorage. Books with no server entry keep whatever is stored locally.
+function syncProgressFromServer() {
+  const me = String(state.userName).trim().toLowerCase();
+  if (!me) return;
+  state.serverProgress.forEach((p) => {
+    if (String(p.author_name).trim().toLowerCase() !== me) return;
+    const page = Number(p.current_page);
+    if (isNaN(page) || page < 0) return;
+    state.progress[String(p.book_id)] = page;
+  });
+  localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(state.progress));
 }
 
 // --- Render Books & Up Next Poll ---
@@ -367,8 +443,8 @@ function createStandardBookRow(book) {
   const bookComments = state.comments.filter((c) => String(c.book_id) === String(book.book_id));
   const bookReviews = state.reviews.filter((r) => String(r.book_id) === String(book.book_id));
   const savedPage = Number(state.progress[book.book_id] || 0);
-  const isCompleted = String(book.status || "Active").toLowerCase() === "completed";
-  const cutoff = state.lastSeen[book.book_id] || null;
+  const isCompleted = book.status === "Completed";
+  const cutoff = getSeenCutoff(book.book_id);
 
   const newCount = bookComments.filter(
     (c) => Number(c.page_number) <= savedPage && isCommentNew(c, cutoff)
@@ -409,17 +485,20 @@ function createStandardBookRow(book) {
     openBook(book.book_id);
   });
 
-  li.querySelector(".btn-toggle-status").addEventListener("click", async () => {
-    const nextStatus = isCompleted ? "Active" : "Completed";
-    try {
-      await apiRequest("updateBookStatus", { book_id: book.book_id, status: nextStatus });
-      book.status = nextStatus;
-      renderBooks();
-      showMessage(`Moved "${book.title}" to ${nextStatus}.`);
-    } catch (err) {
-      showMessage(err.message, true);
-    }
-  });
+  const toggleStatusBtn = li.querySelector(".btn-toggle-status");
+  toggleStatusBtn.addEventListener("click", () =>
+    runOnce(`status:${book.book_id}`, toggleStatusBtn, async () => {
+      const nextStatus = isCompleted ? "Active" : "Completed";
+      try {
+        await apiRequest("updateBookStatus", { book_id: book.book_id, status: nextStatus });
+        book.status = nextStatus;
+        renderBooks();
+        showMessage(`Moved "${book.title}" to ${nextStatus}.`);
+      } catch (err) {
+        showMessage(err.message, true);
+      }
+    })
+  );
 
   return li;
 }
@@ -429,15 +508,15 @@ function renderBooks() {
   el.upNextList.innerHTML = "";
   el.completedBookList.innerHTML = "";
 
-  const activeBooks = state.books.filter((b) => String(b.status || "Active") === "Active");
+  const activeBooks = state.books.filter((b) => b.status === "Active");
   const upNextBooks = state.books
-    .filter((b) => String(b.status) === "Up Next")
+    .filter((b) => b.status === "Up Next")
     .sort((a, b) => {
       const aVotes = state.votes.filter((v) => String(v.book_id) === String(a.book_id)).length;
       const bVotes = state.votes.filter((v) => String(v.book_id) === String(b.book_id)).length;
       return bVotes - aVotes;
     });
-  const completedBooks = state.books.filter((b) => String(b.status) === "Completed");
+  const completedBooks = state.books.filter((b) => b.status === "Completed");
 
   if (activeBooks.length === 0) {
     el.activeBookList.innerHTML = `<li class="dim book-item">No active books yet. Start one from the Up Next poll!</li>`;
@@ -490,42 +569,48 @@ function renderBooks() {
         openBook(book.book_id);
       });
 
-      li.querySelector(".vote-btn").addEventListener("click", async () => {
-        try {
-          const res = await apiRequest("toggleVote", {
-            book_id: book.book_id,
-            author_name: state.userName.trim(),
-            name_color: state.nameColor
-          });
-          if (res.voted) {
-            state.votes.push(res.vote);
-            showMessage(`Voted for "${book.title}"!`);
-          } else {
-            state.votes = state.votes.filter(
-              (v) =>
-                !(
-                  String(v.book_id) === String(book.book_id) &&
-                  String(v.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase()
-                )
-            );
-            showMessage(`Removed your vote for "${book.title}".`);
+      const voteBtn = li.querySelector(".vote-btn");
+      voteBtn.addEventListener("click", () =>
+        runOnce(`vote:${book.book_id}`, voteBtn, async () => {
+          try {
+            const res = await apiRequest("toggleVote", {
+              book_id: book.book_id,
+              author_name: state.userName.trim(),
+              name_color: state.nameColor
+            });
+            if (res.voted) {
+              state.votes.push(res.vote);
+              showMessage(`Voted for "${book.title}"!`);
+            } else {
+              state.votes = state.votes.filter(
+                (v) =>
+                  !(
+                    String(v.book_id) === String(book.book_id) &&
+                    String(v.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase()
+                  )
+              );
+              showMessage(`Removed your vote for "${book.title}".`);
+            }
+            renderBooks();
+          } catch (err) {
+            showMessage(err.message, true);
           }
-          renderBooks();
-        } catch (err) {
-          showMessage(err.message, true);
-        }
-      });
+        })
+      );
 
-      li.querySelector(".btn-start-reading").addEventListener("click", async () => {
-        try {
-          await apiRequest("updateBookStatus", { book_id: book.book_id, status: "Active" });
-          book.status = "Active";
-          renderBooks();
-          showMessage(`Moved "${book.title}" to Active.`);
-        } catch (err) {
-          showMessage(err.message, true);
-        }
-      });
+      const startReadingBtn = li.querySelector(".btn-start-reading");
+      startReadingBtn.addEventListener("click", () =>
+        runOnce(`status:${book.book_id}`, startReadingBtn, async () => {
+          try {
+            await apiRequest("updateBookStatus", { book_id: book.book_id, status: "Active" });
+            book.status = "Active";
+            renderBooks();
+            showMessage(`Moved "${book.title}" to Active.`);
+          } catch (err) {
+            showMessage(err.message, true);
+          }
+        })
+      );
 
       el.upNextList.appendChild(li);
     });
@@ -541,9 +626,8 @@ function renderBooks() {
 
 function openBook(bookId) {
   const id = String(bookId);
-  state.sessionCutoff = state.lastSeen[id] || null;
-  state.lastSeen[id] = new Date().toISOString();
-  localStorage.setItem(STORAGE_LAST_SEEN, JSON.stringify(state.lastSeen));
+  state.sessionCutoff = getSeenCutoff(id);
+  markBookSeen(id);
 
   state.activeBookId = id;
   state.editingCommentId = null;
@@ -566,8 +650,7 @@ function openBook(bookId) {
 
 function goBackToBooks() {
   if (state.activeBookId) {
-    state.lastSeen[state.activeBookId] = new Date().toISOString();
-    localStorage.setItem(STORAGE_LAST_SEEN, JSON.stringify(state.lastSeen));
+    markBookSeen(state.activeBookId);
   }
   state.activeBookId = null;
   renderBooks();
@@ -660,14 +743,15 @@ function createCommentCardElement(c, isReply, rootId) {
   `;
 
   if (isEditing) {
+    const editDraft = state.editDrafts[c.comment_id];
     card.innerHTML = `
       ${headerHtml}
       <form class="inline-sub-form edit-comment-form">
         <div class="form-row compact">
           <label class="dim">Page #:</label>
-          <input type="text" class="short-input edit-page-input" inputmode="numeric" pattern="[0-9]*" value="${escapeHtml(c.page_number)}" required />
+          <input type="text" class="short-input edit-page-input" inputmode="numeric" pattern="[0-9]*" value="${escapeHtml(editDraft ? editDraft.page : c.page_number)}" required />
         </div>
-        <textarea class="edit-text-input" rows="3" required>${escapeHtml(c.comment_text)}</textarea>
+        <textarea class="edit-text-input" rows="3" required>${escapeHtml(editDraft ? editDraft.text : c.comment_text)}</textarea>
         <div class="form-actions">
           <button type="submit" class="cmd-btn bold">[ Save ]</button>
           <button type="button" class="cmd-btn cmd-dim btn-cancel-edit">[ Cancel ]</button>
@@ -675,39 +759,50 @@ function createCommentCardElement(c, isReply, rootId) {
       </form>
     `;
 
+    const editForm = card.querySelector(".edit-comment-form");
     const editPageInput = card.querySelector(".edit-page-input");
+    const editTextInput = card.querySelector(".edit-text-input");
     enforceIntegerInput(editPageInput);
 
+    // Keep unsaved edits in state so re-renders (reactions, refresh, etc.) don't wipe them.
+    editForm.addEventListener("input", () => {
+      state.editDrafts[c.comment_id] = { page: editPageInput.value, text: editTextInput.value };
+    });
+
     card.querySelector(".btn-cancel-edit").addEventListener("click", () => {
+      delete state.editDrafts[c.comment_id];
       state.editingCommentId = null;
       renderReadingView();
     });
 
-    card.querySelector(".edit-comment-form").addEventListener("submit", async (e) => {
+    editForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      const newPage = parseInt(editPageInput.value.trim(), 10);
-      const newText = card.querySelector(".edit-text-input").value.trim();
+      runOnce(`edit:${c.comment_id}`, editForm.querySelector('[type="submit"]'), async () => {
+        const newPage = parseInt(editPageInput.value.trim(), 10);
+        const newText = editTextInput.value.trim();
 
-      if (isNaN(newPage) || newPage < 1 || !newText) {
-        showMessage("Please enter a valid page number (1 or higher) and text.", true);
-        return;
-      }
+        if (isNaN(newPage) || newPage < 1 || !newText) {
+          showMessage("Please enter a valid page number (1 or higher) and text.", true);
+          return;
+        }
 
-      try {
-        const res = await apiRequest("editComment", {
-          comment_id: c.comment_id,
-          author_name: state.userName.trim(),
-          page_number: newPage,
-          comment_text: newText
-        });
-        const idx = state.comments.findIndex((item) => item.comment_id === c.comment_id);
-        if (idx !== -1) state.comments[idx] = res.comment;
-        state.editingCommentId = null;
-        renderReadingView();
-        showMessage("Thought updated.");
-      } catch (err) {
-        showMessage(err.message, true);
-      }
+        try {
+          const res = await apiRequest("editComment", {
+            comment_id: c.comment_id,
+            author_name: state.userName.trim(),
+            page_number: newPage,
+            comment_text: newText
+          });
+          const idx = state.comments.findIndex((item) => item.comment_id === c.comment_id);
+          if (idx !== -1) state.comments[idx] = res.comment;
+          delete state.editDrafts[c.comment_id];
+          state.editingCommentId = null;
+          renderReadingView();
+          showMessage("Thought updated.");
+        } catch (err) {
+          showMessage(err.message, true);
+        }
+      });
     });
 
     return card;
@@ -745,20 +840,22 @@ function createCommentCardElement(c, isReply, rootId) {
   `;
 
   card.querySelectorAll(".react-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const reaction_type = btn.dataset.react;
-      try {
-        const res = await apiRequest("toggleReaction", {
-          comment_id: c.comment_id,
-          author_name: state.userName.trim(),
-          reaction_type
-        });
-        c.reactions = res.reactions;
-        renderReadingView();
-      } catch (err) {
-        showMessage(err.message, true);
-      }
-    });
+    const reaction_type = btn.dataset.react;
+    btn.addEventListener("click", () =>
+      runOnce(`react:${c.comment_id}:${reaction_type}`, btn, async () => {
+        try {
+          const res = await apiRequest("toggleReaction", {
+            comment_id: c.comment_id,
+            author_name: state.userName.trim(),
+            reaction_type
+          });
+          c.reactions = res.reactions;
+          renderReadingView();
+        } catch (err) {
+          showMessage(err.message, true);
+        }
+      })
+    );
   });
 
   card.querySelector(".btn-reply").addEventListener("click", () => {
@@ -788,27 +885,33 @@ function createCommentCardElement(c, isReply, rootId) {
       renderReadingView();
     });
 
-    card.querySelector(".btn-confirm-delete").addEventListener("click", async () => {
-      try {
-        await apiRequest("deleteComment", {
-          comment_id: c.comment_id,
-          author_name: state.userName.trim()
-        });
-        state.comments = state.comments
-          .filter((item) => item.comment_id !== c.comment_id)
-          .map((item) =>
-            item.parent_id === c.comment_id ? { ...item, parent_id: "" } : item
-          );
-        state.confirmDeleteId = null;
-        renderReadingView();
-        showMessage("Thought deleted.");
-      } catch (err) {
-        showMessage(err.message, true);
-      }
-    });
+    const confirmDeleteBtn = card.querySelector(".btn-confirm-delete");
+    confirmDeleteBtn.addEventListener("click", () =>
+      runOnce(`delete:${c.comment_id}`, confirmDeleteBtn, async () => {
+        try {
+          await apiRequest("deleteComment", {
+            comment_id: c.comment_id,
+            author_name: state.userName.trim()
+          });
+          state.comments = state.comments
+            .filter((item) => item.comment_id !== c.comment_id)
+            .map((item) =>
+              item.parent_id === c.comment_id ? { ...item, parent_id: "" } : item
+            );
+          delete state.replyDrafts[c.comment_id];
+          delete state.editDrafts[c.comment_id];
+          state.confirmDeleteId = null;
+          renderReadingView();
+          showMessage("Thought deleted.");
+        } catch (err) {
+          showMessage(err.message, true);
+        }
+      })
+    );
   }
 
   if (isReplying) {
+    const replyDraft = state.replyDrafts[c.comment_id];
     const replyForm = document.createElement("form");
     replyForm.className = "inline-sub-form";
     replyForm.innerHTML = `
@@ -816,10 +919,10 @@ function createCommentCardElement(c, isReply, rootId) {
         <span class="dim">Replying as <span class="bold name-${escapeHtml(state.nameColor)}">@${escapeHtml(state.userName)}</span></span>
         <div class="form-row compact">
           <label class="dim">Page #:</label>
-          <input type="text" class="short-input reply-page-input" inputmode="numeric" pattern="[0-9]*" value="${escapeHtml(c.page_number)}" required />
+          <input type="text" class="short-input reply-page-input" inputmode="numeric" pattern="[0-9]*" value="${escapeHtml(replyDraft ? replyDraft.page : c.page_number)}" required />
         </div>
       </div>
-      <textarea class="reply-text-input" rows="2" required placeholder="Write a reply... (Markdown supported)"></textarea>
+      <textarea class="reply-text-input" rows="2" required placeholder="Write a reply... (Markdown supported)">${escapeHtml(replyDraft ? replyDraft.text : "")}</textarea>
       <div class="form-actions">
         <button type="submit" class="cmd-btn bold">[ Post Reply ]</button>
         <button type="button" class="cmd-btn cmd-dim btn-cancel-reply">[ Cancel ]</button>
@@ -827,45 +930,55 @@ function createCommentCardElement(c, isReply, rootId) {
     `;
 
     const replyPageInput = replyForm.querySelector(".reply-page-input");
+    const replyTextInput = replyForm.querySelector(".reply-text-input");
     enforceIntegerInput(replyPageInput);
 
+    // Keep unsaved replies in state so re-renders (reactions, refresh, etc.) don't wipe them.
+    replyForm.addEventListener("input", () => {
+      state.replyDrafts[c.comment_id] = { page: replyPageInput.value, text: replyTextInput.value };
+    });
+
     replyForm.querySelector(".btn-cancel-reply").addEventListener("click", () => {
+      delete state.replyDrafts[c.comment_id];
       state.replyingToCommentId = null;
       renderReadingView();
     });
 
-    replyForm.addEventListener("submit", async (e) => {
+    replyForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      const page_number = parseInt(replyPageInput.value.trim(), 10);
-      const comment_text = replyForm.querySelector(".reply-text-input").value.trim();
+      runOnce(`reply:${c.comment_id}`, replyForm.querySelector('[type="submit"]'), async () => {
+        const page_number = parseInt(replyPageInput.value.trim(), 10);
+        const comment_text = replyTextInput.value.trim();
 
-      if (isNaN(page_number) || page_number < 1 || !comment_text) {
-        showMessage("Please enter a valid page number (1 or higher) and a reply.", true);
-        return;
-      }
-
-      try {
-        const res = await apiRequest("addComment", {
-          book_id: state.activeBookId,
-          author_name: state.userName.trim(),
-          page_number,
-          comment_text,
-          name_color: state.nameColor,
-          parent_id: rootId
-        });
-        state.comments.push(res.comment);
-        state.replyingToCommentId = null;
-
-        const currentProgress = Number(state.progress[state.activeBookId] ?? 0);
-        if (page_number > currentProgress) {
-          await saveProgressEverywhere(state.activeBookId, page_number);
+        if (isNaN(page_number) || page_number < 1 || !comment_text) {
+          showMessage("Please enter a valid page number (1 or higher) and a reply.", true);
+          return;
         }
 
-        renderReadingView();
-        showMessage(`Reply posted for page ${page_number}.`);
-      } catch (err) {
-        showMessage(err.message, true);
-      }
+        try {
+          const res = await apiRequest("addComment", {
+            book_id: state.activeBookId,
+            author_name: state.userName.trim(),
+            page_number,
+            comment_text,
+            name_color: state.nameColor,
+            parent_id: rootId
+          });
+          state.comments.push(res.comment);
+          delete state.replyDrafts[c.comment_id];
+          state.replyingToCommentId = null;
+
+          const currentProgress = Number(state.progress[state.activeBookId] ?? 0);
+          if (page_number > currentProgress) {
+            await saveProgressEverywhere(state.activeBookId, page_number);
+          }
+
+          renderReadingView();
+          showMessage(`Reply posted for page ${page_number}.`);
+        } catch (err) {
+          showMessage(err.message, true);
+        }
+      });
     });
 
     card.appendChild(replyForm);
@@ -961,6 +1074,9 @@ function renderReadingView() {
 async function saveProgressEverywhere(bookId, page) {
   state.progress[bookId] = page;
   localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(state.progress));
+  if (String(bookId) === String(state.activeBookId)) {
+    markBookSeen(bookId);
+  }
 
   const author_name = state.userName.trim();
   if (!author_name) return;
@@ -1056,8 +1172,7 @@ document.getElementById("btn-refresh-comments").addEventListener("click", async 
   try {
     await loadAllData();
     if (state.activeBookId) {
-      state.lastSeen[state.activeBookId] = new Date().toISOString();
-      localStorage.setItem(STORAGE_LAST_SEEN, JSON.stringify(state.lastSeen));
+      markBookSeen(state.activeBookId);
     }
   } catch (err) {
     showMessage(err.message, true);
@@ -1073,32 +1188,34 @@ document.getElementById("btn-cancel-add-book").addEventListener("click", () => {
   el.addBookForm.classList.add("hidden");
 });
 
-el.addBookForm.addEventListener("submit", async (e) => {
+el.addBookForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  const title = el.newBookTitle.value.trim();
-  const author = el.newBookAuthor.value.trim();
-  const total_pages = Number(el.newBookPages.value) || 0;
-  if (!title || !author) return;
+  runOnce("addBook", el.btnSaveBook, async () => {
+    const title = el.newBookTitle.value.trim();
+    const author = el.newBookAuthor.value.trim();
+    const total_pages = Number(el.newBookPages.value) || 0;
+    if (!title || !author) return;
 
-  try {
-    const res = await apiRequest("addBook", {
-      title,
-      author,
-      total_pages,
-      status: state.newBookStatus
-    });
-    state.books.push(res.book);
-    el.addBookForm.reset();
-    el.addBookForm.classList.add("hidden");
-    renderBooks();
-    showMessage(
-      state.newBookStatus === "Up Next"
-        ? `Nominated "${title}" for the Up Next poll.`
-        : `Added "${title}" to Active Books.`
-    );
-  } catch (err) {
-    showMessage(err.message, true);
-  }
+    try {
+      const res = await apiRequest("addBook", {
+        title,
+        author,
+        total_pages,
+        status: state.newBookStatus
+      });
+      state.books.push(normalizeBook(res.book));
+      el.addBookForm.reset();
+      el.addBookForm.classList.add("hidden");
+      renderBooks();
+      showMessage(
+        state.newBookStatus === "Up Next"
+          ? `Nominated "${title}" for the Up Next poll.`
+          : `Added "${title}" to Active Books.`
+      );
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
 });
 
 // Spoiler Page Filter + Sync Family Progress
@@ -1126,87 +1243,92 @@ el.btnToggleSort.addEventListener("click", () => {
 });
 
 // Post Comment
-el.commentForm.addEventListener("submit", async (e) => {
+el.commentForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (!state.activeBookId) return;
+  runOnce("addComment", el.commentForm.querySelector('[type="submit"]'), async () => {
+    if (!state.activeBookId) return;
 
-  const author_name = state.userName.trim();
-  const page_number = parseInt(el.commentPage.value.trim(), 10);
-  const comment_text = el.commentText.value.trim();
+    const author_name = state.userName.trim();
+    const page_number = parseInt(el.commentPage.value.trim(), 10);
+    const comment_text = el.commentText.value.trim();
 
-  if (!author_name || isNaN(page_number) || page_number < 1 || !comment_text) {
-    showMessage("Please enter a valid page number (1 or higher) and a thought.", true);
-    return;
-  }
-
-  try {
-    const res = await apiRequest("addComment", {
-      book_id: state.activeBookId,
-      author_name,
-      page_number,
-      comment_text,
-      name_color: state.nameColor,
-      parent_id: ""
-    });
-
-    state.comments.push(res.comment);
-
-    const currentProgress = Number(state.progress[state.activeBookId] ?? 0);
-    if (page_number > currentProgress) {
-      await saveProgressEverywhere(state.activeBookId, page_number);
+    if (!author_name || isNaN(page_number) || page_number < 1 || !comment_text) {
+      showMessage("Please enter a valid page number (1 or higher) and a thought.", true);
+      return;
     }
 
-    el.commentText.value = "";
-    renderReadingView();
-    showMessage(`Thought logged for page ${page_number}.`);
-  } catch (err) {
-    showMessage(err.message, true);
-  }
+    try {
+      const res = await apiRequest("addComment", {
+        book_id: state.activeBookId,
+        author_name,
+        page_number,
+        comment_text,
+        name_color: state.nameColor,
+        parent_id: ""
+      });
+
+      state.comments.push(res.comment);
+
+      const currentProgress = Number(state.progress[state.activeBookId] ?? 0);
+      if (page_number > currentProgress) {
+        await saveProgressEverywhere(state.activeBookId, page_number);
+      }
+
+      el.commentText.value = "";
+      renderReadingView();
+      showMessage(`Thought logged for page ${page_number}.`);
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
 });
 
 // Post / Update Review
-el.reviewForm.addEventListener("submit", async (e) => {
+el.reviewForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (!state.activeBookId) return;
+  runOnce("addReview", el.btnSubmitReview, async () => {
+    if (!state.activeBookId) return;
 
-  const author_name = state.userName.trim();
-  const rating = state.selectedRating;
+    const author_name = state.userName.trim();
+    const rating = state.selectedRating;
 
-  if (!author_name || rating === null || rating === undefined || rating < 0 || rating > 5) {
-    showMessage("Please select a star rating from 0* to ***** before saving.", true);
-    return;
-  }
-
-  try {
-    const res = await apiRequest("addReview", {
-      book_id: state.activeBookId,
-      author_name,
-      rating,
-      name_color: state.nameColor
-    });
-
-    const idx = state.reviews.findIndex(
-      (r) =>
-        String(r.book_id) === String(state.activeBookId) &&
-        String(r.author_name).trim().toLowerCase() === author_name.toLowerCase()
-    );
-    if (idx !== -1) {
-      state.reviews[idx] = res.review;
-    } else {
-      state.reviews.push(res.review);
+    if (!author_name || rating === null || rating === undefined || rating < 0 || rating > 5) {
+      showMessage("Please select a star rating from 0* to ***** before saving.", true);
+      return;
     }
 
-    renderReadingView();
-    const label = rating === 0 ? "0*" : "*".repeat(rating);
-    showMessage(`Review (${label}) saved!`);
-  } catch (err) {
-    showMessage(err.message, true);
-  }
+    try {
+      const res = await apiRequest("addReview", {
+        book_id: state.activeBookId,
+        author_name,
+        rating,
+        name_color: state.nameColor
+      });
+
+      const idx = state.reviews.findIndex(
+        (r) =>
+          String(r.book_id) === String(state.activeBookId) &&
+          String(r.author_name).trim().toLowerCase() === author_name.toLowerCase()
+      );
+      if (idx !== -1) {
+        state.reviews[idx] = res.review;
+      } else {
+        state.reviews.push(res.review);
+      }
+
+      renderReadingView();
+      const label = rating === 0 ? "0*" : "*".repeat(rating);
+      showMessage(`Review (${label}) saved!`);
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
 });
 
 // --- Boot ---
 (async function init() {
   applyNameColor();
+  document.getElementById("env-badge").classList.toggle("hidden", !IS_LOCAL);
 
   if (state.userName) {
     el.loginName.value = state.userName;
