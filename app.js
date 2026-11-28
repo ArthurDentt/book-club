@@ -1,7 +1,14 @@
 // ============================================================
-// CONFIGURATION: Paste your Google Apps Script Web App URL here
+// CONFIGURATION: Google Apps Script Web App URLs
 // ============================================================
-const API_URL = "https://script.google.com/macros/s/AKfycbzmRVz-AlJRc8M9n0jZllyoxurK5Wyd2Rr7SpaM6OvKWNPrFusyeZ93isCoR5Fh68GcXg/exec";
+// The real backend, used by the hosted site.
+const PROD_API_URL = "https://script.google.com/macros/s/AKfycbzmRVz-AlJRc8M9n0jZllyoxurK5Wyd2Rr7SpaM6OvKWNPrFusyeZ93isCoR5Fh68GcXg/exec";
+// A copy of the backend for local previews, so testing never touches the real sheet (see README).
+const TEST_API_URL = "PASTE_YOUR_TEST_WEB_APP_URL_HERE";
+
+// Local previews (localhost, or opening index.html directly) always use the test backend.
+const IS_LOCAL = ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname);
+const API_URL = IS_LOCAL ? TEST_API_URL : PROD_API_URL;
 
 // LocalStorage Keys
 const STORAGE_KEY = "fbc_access_key";
@@ -347,7 +354,11 @@ function renderMarkdown(rawText) {
 // --- API Communication ---
 async function apiRequest(action, data = {}) {
   if (!API_URL || API_URL.includes("PASTE_YOUR")) {
-    throw new Error("API_URL is not configured yet in app.js.");
+    throw new Error(
+      IS_LOCAL
+        ? "Local preview needs a test backend: set TEST_API_URL in app.js (see README)."
+        : "PROD_API_URL is not configured yet in app.js."
+    );
   }
 
   setLoading(true);
@@ -1317,6 +1328,7 @@ el.reviewForm.addEventListener("submit", (e) => {
 // --- Boot ---
 (async function init() {
   applyNameColor();
+  document.getElementById("env-badge").classList.toggle("hidden", !IS_LOCAL);
 
   if (state.userName) {
     el.loginName.value = state.userName;
