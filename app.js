@@ -4,7 +4,7 @@
 // The real backend, used by the hosted site.
 const PROD_API_URL = "https://script.google.com/macros/s/AKfycbzmRVz-AlJRc8M9n0jZllyoxurK5Wyd2Rr7SpaM6OvKWNPrFusyeZ93isCoR5Fh68GcXg/exec";
 // A copy of the backend for local previews, so testing never touches the real sheet (see README).
-const TEST_API_URL = "https://script.google.com/macros/library/d/1C_fa0eneuh3HNSmXXyC4kaUycNYt_pmlfVkSOCoixaop6lYvBPSXlWxT/1";
+const TEST_API_URL = "https://script.google.com/macros/s/AKfycbxA2wNLSH8Z6QLzlvMwlY32tItUxEViQz-tsu6qnZG3eauV7BbO3ZoeGMk-uOMhc0yIBw/exec";
 
 // Local previews (localhost, or opening index.html directly) always use the test backend.
 const IS_LOCAL = ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname);
