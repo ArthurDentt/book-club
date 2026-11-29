@@ -34,7 +34,7 @@ function createFakeBackend(seed = {}) {
     fetchData: () => ({ ...structuredClone(db) }),
 
     addBook: (b) => {
-      const book = { book_id: id("b"), title: b.title, author: b.author, total_pages: b.total_pages, status: b.status };
+      const book = { book_id: id("b"), title: b.title, author: b.author, total_pages: b.total_pages, description: b.description, status: b.status };
       db.books.push(book);
       return { book };
     },
@@ -102,7 +102,7 @@ function createFakeBackend(seed = {}) {
 
     addReview: (b) => {
       db.reviews = db.reviews.filter((r) => !(r.book_id === b.book_id && sameName(r.author_name, b.author_name)));
-      const review = { book_id: b.book_id, author_name: b.author_name, rating: b.rating, name_color: b.name_color };
+      const review = { book_id: b.book_id, author_name: b.author_name, rating: b.rating, review_text: b.review_text, name_color: b.name_color };
       db.reviews.push(review);
       return { review };
     }
@@ -119,9 +119,11 @@ function createFakeBackend(seed = {}) {
  * @param {boolean} [opts.loggedIn=true] pre-store a user name + access key so the app skips the login screen
  * @param {number} [opts.latency=5] fake network delay in ms (needed for double-click tests)
  * @param {string} [opts.url] page address; defaults to a non-local host so the app uses PROD_API_URL
+ * @param {object} [opts.handlers] replace fake backend actions, e.g. to simulate an outdated backend
  */
-async function loadApp({ seed, storage = {}, loggedIn = true, userName = "Kyle", latency = 5, url = "https://book-club.test/" } = {}) {
+async function loadApp({ seed, storage = {}, loggedIn = true, userName = "Kyle", latency = 5, url = "https://book-club.test/", handlers = {} } = {}) {
   const backend = createFakeBackend(seed);
+  Object.assign(backend.handlers, handlers);
   const calls = [];
   let pending = 0;
 

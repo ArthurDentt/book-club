@@ -317,6 +317,17 @@ textarea:focus {
   margin-top: 28px;
 }
 
+.book-description {
+  margin-top: 6px;
+  font-size: 0.9em;
+}
+
+.final-thoughts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .rating-picker {
   display: flex;
   flex-wrap: wrap;

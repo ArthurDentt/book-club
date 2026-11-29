@@ -83,6 +83,11 @@
             <label for="new-book-pages">Total Pages:</label>
             <input type="number" id="new-book-pages" min="1" placeholder="496" />
           </div>
+          <div class="form-row">
+            <label for="new-book-description">Description:</label>
+            <textarea id="new-book-description" rows="3" placeholder="What's it about? Why should we read it? (optional)"></textarea>
+            <span class="dim md-hint">Markdown supported</span>
+          </div>
           <div class="form-actions">
             <button type="submit" id="btn-save-book" class="cmd-btn bold">[ Nominate Book ]</button>
             <button type="button" id="btn-cancel-add-book" class="cmd-btn">[ Cancel ]</button>
@@ -107,6 +112,7 @@
           <div>
             <h2 id="active-book-title" class="glow-white"></h2>
             <p id="active-book-meta" class="dim"></p>
+            <div id="active-book-description" class="comment-body book-description hidden"></div>
           </div>
           <div>
             <button id="btn-refresh-comments" class="cmd-btn">[ Refresh ]</button>
@@ -164,7 +170,13 @@
         <!-- 4. Comments Feed -->
         <div id="comments-feed" class="comments-feed"></div>
 
-        <!-- 5. Leave a Review (Very Bottom) -->
+        <!-- 5. Final Thoughts (written reviews; hidden until you finish the book, since they may spoil the ending) -->
+        <div id="final-thoughts-section" class="sub-panel review-panel hidden">
+          <h3 class="glow-green">&gt; Final Thoughts</h3>
+          <div id="final-thoughts-list" class="final-thoughts-list"></div>
+        </div>
+
+        <!-- 6. Leave a Review (Very Bottom) -->
         <form id="review-form" class="sub-panel review-panel">
           <h3 class="glow-green">&gt; Leave a Review</h3>
           <div class="inline-inputs">
@@ -181,6 +193,11 @@
             <button type="button" class="cmd-btn rating-btn" data-rating="3">[ *** ]</button>
             <button type="button" class="cmd-btn rating-btn" data-rating="4">[ **** ]</button>
             <button type="button" class="cmd-btn rating-btn" data-rating="5">[ ***** ]</button>
+          </div>
+          <div class="form-row">
+            <label for="review-text">Final thoughts:</label>
+            <textarea id="review-text" rows="4" placeholder="Your overall take on the book, spoilers welcome... (optional)"></textarea>
+            <span class="dim md-hint">Markdown supported. Others only see this once they finish the book.</span>
           </div>
           <div class="form-actions">
             <button type="submit" id="btn-submit-review" class="cmd-btn bold">[ Save Review ]</button>

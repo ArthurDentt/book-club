@@ -35,6 +35,7 @@ const state = {
   activeBookId: null,
   newBookStatus: "Up Next",
   selectedRating: null,
+  revealFinalThoughts: false,
   editingCommentId: null,
   replyingToCommentId: null,
   confirmDeleteId: null,
@@ -72,10 +73,12 @@ const el = {
   newBookTitle: document.getElementById("new-book-title"),
   newBookAuthor: document.getElementById("new-book-author"),
   newBookPages: document.getElementById("new-book-pages"),
+  newBookDescription: document.getElementById("new-book-description"),
 
   readingView: document.getElementById("reading-view"),
   activeBookTitle: document.getElementById("active-book-title"),
   activeBookMeta: document.getElementById("active-book-meta"),
+  activeBookDescription: document.getElementById("active-book-description"),
   reviewsList: document.getElementById("reviews-list"),
   progressList: document.getElementById("progress-list"),
   pageFilterForm: document.getElementById("page-filter-form"),
@@ -89,7 +92,11 @@ const el = {
   commentText: document.getElementById("comment-text"),
   commentsFeed: document.getElementById("comments-feed"),
 
+  finalThoughtsSection: document.getElementById("final-thoughts-section"),
+  finalThoughtsList: document.getElementById("final-thoughts-list"),
+
   reviewForm: document.getElementById("review-form"),
+  reviewText: document.getElementById("review-text"),
   reviewAuthorDisplay: document.getElementById("review-author-display"),
   ratingButtons: document.querySelectorAll(".rating-btn"),
   btnSubmitReview: document.getElementById("btn-submit-review")
@@ -227,6 +234,15 @@ function normalizeStatus(status) {
   if (s === "completed") return "Completed";
   if (s === "up next") return "Up Next";
   return "Active";
+}
+
+function hasText(value) {
+  return String(value ?? "").trim() !== "";
+}
+
+function formatStars(rating) {
+  const n = Math.max(0, Math.min(5, Number(rating) || 0));
+  return n === 0 ? "0*" : "*".repeat(n);
 }
 
 function normalizeBook(book) {
@@ -550,6 +566,7 @@ function renderBooks() {
             by ${escapeHtml(book.author)}
             ${book.total_pages ? `| ${escapeHtml(book.total_pages)} pages` : ""}
           </div>
+          ${hasText(book.description) ? `<div class="comment-body book-description">${renderMarkdown(book.description)}</div>` : ""}
           <div class="dim">
             <span class="glow-gold bold">${bookVotes.length} vote${bookVotes.length === 1 ? "" : "s"}</span>
             ${bookVotes.length > 0 ? `(${voterNamesHtml})` : ""}
@@ -643,6 +660,8 @@ function openBook(bookId) {
       String(r.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase()
   );
   state.selectedRating = existingReview ? Number(existingReview.rating) : null;
+  el.reviewText.value = existingReview ? String(existingReview.review_text ?? "") : "";
+  state.revealFinalThoughts = false;
 
   showView("reading");
   renderReadingView();
@@ -668,12 +687,10 @@ function renderReviews(bookId) {
     bookReviews.forEach((r) => {
       const validColor = NAME_COLORS.includes(r.name_color) ? r.name_color : "";
       const nameClass = validColor ? `bold name-${validColor}` : "bold glow-white";
-      const ratingNum = Math.max(0, Math.min(5, Number(r.rating) || 0));
-      const stars = ratingNum === 0 ? "0*" : "*".repeat(ratingNum);
 
       const badge = document.createElement("span");
       badge.className = "meta-badge";
-      badge.innerHTML = `[<span class="${nameClass}">${escapeHtml(r.author_name)}</span>: <span class="glow-gold bold">${stars}</span>]`;
+      badge.innerHTML = `[<span class="${nameClass}">${escapeHtml(r.author_name)}</span>: <span class="glow-gold bold">${formatStars(r.rating)}</span>]`;
       el.reviewsList.appendChild(badge);
     });
   }
@@ -683,6 +700,51 @@ function renderReviews(bookId) {
   );
   el.btnSubmitReview.textContent = userReview ? "[ Update Review ]" : "[ Save Review ]";
   updateRatingButtons();
+}
+
+// Written reviews tend to discuss the ending, so they stay hidden until you've reached the
+// last page or left your own review (or click "Show anyway").
+function renderFinalThoughts(book) {
+  const me = String(state.userName).trim().toLowerCase();
+  const bookReviews = state.reviews.filter((r) => String(r.book_id) === String(book.book_id));
+  const withText = bookReviews.filter((r) => hasText(r.review_text));
+
+  el.finalThoughtsList.innerHTML = "";
+  el.finalThoughtsSection.classList.toggle("hidden", withText.length === 0);
+  if (withText.length === 0) return;
+
+  const totalPages = Number(book.total_pages) || 0;
+  const finished = totalPages > 0 && Number(state.progress[book.book_id] ?? 0) >= totalPages;
+  const reviewedIt = bookReviews.some((r) => String(r.author_name).trim().toLowerCase() === me);
+
+  if (!finished && !reviewedIt && !state.revealFinalThoughts) {
+    const unlockHint = totalPages > 0 ? `Reach page ${totalPages} or leave your own review` : "Leave your own review";
+    el.finalThoughtsList.innerHTML = `
+      <p class="dim">
+        &gt; ${withText.length} final thought${withText.length === 1 ? "" : "s"} hidden (may spoil the ending). ${unlockHint} to see them.
+        <button type="button" class="cmd-btn cmd-small cmd-dim btn-reveal-final">[ Show anyway ]</button>
+      </p>
+    `;
+    el.finalThoughtsList.querySelector(".btn-reveal-final").addEventListener("click", () => {
+      state.revealFinalThoughts = true;
+      renderFinalThoughts(book);
+    });
+    return;
+  }
+
+  withText.forEach((r) => {
+    const validColor = NAME_COLORS.includes(r.name_color) ? r.name_color : "";
+    const card = document.createElement("article");
+    card.className = "comment-card";
+    card.innerHTML = `
+      <div class="comment-header">
+        <span class="${validColor ? `comment-author name-${validColor}` : "comment-author"}">@${escapeHtml(r.author_name)}</span>
+        <span class="glow-gold bold">${formatStars(r.rating)}</span>
+      </div>
+      <div class="comment-body">${renderMarkdown(r.review_text)}</div>
+    `;
+    el.finalThoughtsList.appendChild(card);
+  });
 }
 
 function renderFamilyProgress(bookId) {
@@ -997,6 +1059,8 @@ function renderReadingView() {
 
   el.activeBookTitle.textContent = `--- ${book.title} ---`;
   el.activeBookMeta.textContent = `by ${book.author}${book.total_pages ? ` (${book.total_pages} pages)` : ""} | Status: ${book.status || "Active"}`;
+  el.activeBookDescription.innerHTML = hasText(book.description) ? renderMarkdown(book.description) : "";
+  el.activeBookDescription.classList.toggle("hidden", !hasText(book.description));
 
   const currentPage = Number(state.progress[book.book_id] ?? 0);
   el.currentPageInput.value = currentPage;
@@ -1006,6 +1070,7 @@ function renderReadingView() {
 
   renderReviews(book.book_id);
   renderFamilyProgress(book.book_id);
+  renderFinalThoughts(book);
 
   if (!el.commentPage.value) {
     el.commentPage.value = currentPage > 0 ? currentPage : 1;
@@ -1194,6 +1259,7 @@ el.addBookForm.addEventListener("submit", (e) => {
     const title = el.newBookTitle.value.trim();
     const author = el.newBookAuthor.value.trim();
     const total_pages = Number(el.newBookPages.value) || 0;
+    const description = el.newBookDescription.value.trim();
     if (!title || !author) return;
 
     try {
@@ -1201,12 +1267,17 @@ el.addBookForm.addEventListener("submit", (e) => {
         title,
         author,
         total_pages,
+        description,
         status: state.newBookStatus
       });
       state.books.push(normalizeBook(res.book));
       el.addBookForm.reset();
       el.addBookForm.classList.add("hidden");
       renderBooks();
+      if (description && !hasText(res.book.description)) {
+        showMessage(`Added "${title}", but the server didn't save the description (the backend needs a description column; see README).`, true);
+        return;
+      }
       showMessage(
         state.newBookStatus === "Up Next"
           ? `Nominated "${title}" for the Up Next poll.`
@@ -1291,6 +1362,7 @@ el.reviewForm.addEventListener("submit", (e) => {
 
     const author_name = state.userName.trim();
     const rating = state.selectedRating;
+    const review_text = el.reviewText.value.trim();
 
     if (!author_name || rating === null || rating === undefined || rating < 0 || rating > 5) {
       showMessage("Please select a star rating from 0* to ***** before saving.", true);
@@ -1302,6 +1374,7 @@ el.reviewForm.addEventListener("submit", (e) => {
         book_id: state.activeBookId,
         author_name,
         rating,
+        review_text,
         name_color: state.nameColor
       });
 
@@ -1317,8 +1390,11 @@ el.reviewForm.addEventListener("submit", (e) => {
       }
 
       renderReadingView();
-      const label = rating === 0 ? "0*" : "*".repeat(rating);
-      showMessage(`Review (${label}) saved!`);
+      if (review_text && !hasText(res.review.review_text)) {
+        showMessage("Rating saved, but the server didn't save your final thoughts (the backend needs a review_text column; see README).", true);
+        return;
+      }
+      showMessage(`Review (${formatStars(rating)}) saved!`);
     } catch (err) {
       showMessage(err.message, true);
     }
