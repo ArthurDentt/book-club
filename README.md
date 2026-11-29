@@ -14,19 +14,39 @@ Then open http://localhost:8000. A local preview always uses the **test backend*
 ### Setting up the test backend (one time)
 
 1. Open the real Google Sheet and choose **File → Make a copy**. Name it something like
-   "Book Club (TEST)". The copy keeps the current data, so testing looks realistic.
-   - If the Apps Script was opened from inside the sheet (**Extensions → Apps Script**), it is
-     copied along with the sheet.
-   - If the script is a separate file that refers to the sheet by ID (`SpreadsheetApp.openById(...)`),
-     make a copy of the script too, and change that ID to the new sheet's ID (the long part of its URL).
-2. In the copy, open **Extensions → Apps Script** and check the access key is set up the same way as
-   in the real one. If it lives in **Project Settings → Script Properties**, make sure it's there.
+   "Book Club (TEST)". The copy keeps the current data (so testing looks realistic) and its own
+   copy of the Apps Script.
+2. In the copy, open **Extensions → Apps Script → Project Settings → Script Properties** and make sure
+   `ACCESS_KEY` is set (add it if the copy doesn't have it).
 3. Choose **Deploy → New deployment**, pick type **Web app**, and set *Execute as*: **Me** and
    *Who has access*: **Anyone** (the same settings as the real deployment). Approve the permission prompt.
 4. Copy the **Web app URL** (it ends in `/exec`) and paste it into `TEST_API_URL` in `app.js`.
+   It must be different from `PROD_API_URL`; `npm test` fails if they match.
 
-After changing the test script's code later, use **Deploy → Manage deployments → Edit → New version**
-so the same URL picks up the change.
+## Backend
+
+The Apps Script code lives in [`Code.gs`](Code.gs). It's attached to the Google Sheet
+(**Extensions → Apps Script** in the sheet), and GitHub doesn't deploy it, so after changing it:
+
+1. Paste the new `Code.gs` over the code in the Apps Script editor and save.
+2. Choose **Deploy → Manage deployments → ✏️ Edit**, set *Version* to **New version**, and deploy.
+   The URL stays the same. (Do this for the test copy first, then the real one.)
+
+**The password is not in the code.** It's stored in **Project Settings → Script Properties** as
+`ACCESS_KEY`. If that property is missing, the backend rejects every request.
+
+### Sheet columns
+
+Each sheet's first row is a header; the code reads columns by position, so keep this order.
+Newer columns can be blank on older rows.
+
+| Sheet    | Columns |
+| -------- | ------- |
+| Books    | `book_id`, `title`, `author`, `total_pages`, `status`, `description` |
+| Comments | `comment_id`, `book_id`, `timestamp`, `author_name`, `page_number`, `comment_text`, `name_color`, `parent_id`, `reactions` |
+| Reviews  | `review_id`, `book_id`, `timestamp`, `author_name`, `rating`, `name_color`, `review_text` |
+| Progress | `progress_id`, `book_id`, `timestamp`, `author_name`, `current_page`, `name_color` |
+| Votes    | `vote_id`, `book_id`, `timestamp`, `author_name`, `name_color` |
 
 ## Tests
 
@@ -37,5 +57,7 @@ npm install
 npm test
 ```
 
-Tests run the real `index.html` + `app.js` in [jsdom](https://github.com/jsdom/jsdom) against an
-in-memory fake of the Apps Script backend (`tests/helpers.js`), so they never touch the real sheet.
+- **Site tests** run the real `index.html` + `app.js` in [jsdom](https://github.com/jsdom/jsdom) against an
+  in-memory fake of the backend (`tests/helpers.js`), so they never touch the real sheet.
+- **Backend tests** (`tests/backend.test.js`) run the real `Code.gs` in Node with stand-ins for
+  Google's Sheets and services (`tests/fake-google.js`).
