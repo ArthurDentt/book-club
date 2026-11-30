@@ -747,9 +747,14 @@ function renderFinalThoughts(book) {
   });
 }
 
-function renderFamilyProgress(bookId) {
+function renderFamilyProgress(book) {
+  const totalPages = Number(book.total_pages) || 0;
   const entries = state.serverProgress
-    .filter((p) => String(p.book_id) === String(bookId) && Number(p.current_page) > 0)
+    .filter((p) => {
+      if (String(p.book_id) !== String(book.book_id)) return false;
+      const page = Number(p.current_page);
+      return p.current_page !== "" && p.current_page !== null && p.current_page !== undefined && !isNaN(page) && page >= 0;
+    })
     .sort((a, b) => Number(b.current_page) - Number(a.current_page));
 
   el.progressList.innerHTML = "";
@@ -762,10 +767,15 @@ function renderFamilyProgress(bookId) {
   entries.forEach((p) => {
     const validColor = NAME_COLORS.includes(p.name_color) ? p.name_color : "";
     const nameClass = validColor ? `bold name-${validColor}` : "bold glow-white";
+    const page = Number(p.current_page);
+    const isDone = totalPages > 0 && page >= totalPages;
+    const statusHtml = isDone
+      ? `<span class="glow-green bold">DONE</span>`
+      : `<span class="glow-gold bold">p.${escapeHtml(page)}</span>`;
 
     const badge = document.createElement("span");
     badge.className = "meta-badge";
-    badge.innerHTML = `[<span class="${nameClass}">${escapeHtml(p.author_name)}</span>: <span class="glow-gold bold">p.${escapeHtml(p.current_page)}</span>]`;
+    badge.innerHTML = `[<span class="${nameClass}">${escapeHtml(p.author_name)}</span>: ${statusHtml}]`;
     el.progressList.appendChild(badge);
   });
 }
@@ -1069,7 +1079,7 @@ function renderReadingView() {
   applyNameColor();
 
   renderReviews(book.book_id);
-  renderFamilyProgress(book.book_id);
+  renderFamilyProgress(book);
   renderFinalThoughts(book);
 
   if (!el.commentPage.value) {
