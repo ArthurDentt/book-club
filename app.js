@@ -36,6 +36,7 @@ const state = {
   newBookStatus: "Up Next",
   selectedRating: null,
   revealFinalThoughts: false,
+  expandedDescriptions: new Set(),
   editingCommentId: null,
   replyingToCommentId: null,
   confirmDeleteId: null,
@@ -454,6 +455,42 @@ function syncProgressFromServer() {
   localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(state.progress));
 }
 
+// --- Collapsible Book Descriptions ---
+// Descriptions show two lines with "...[show]"; "[hide]" collapses them again. Expanded ones
+// stay open across re-renders. The button only appears if the text runs past two lines, which
+// needs real layout, so it's measured with a ResizeObserver (this also re-measures when a hidden
+// view becomes visible or the window is resized).
+function descriptionHtml(book) {
+  if (!hasText(book.description)) return "";
+  const expanded = state.expandedDescriptions.has(String(book.book_id));
+  return `
+    <div class="book-description${expanded ? "" : " collapsed"}" data-book-id="${escapeHtml(book.book_id)}">
+      <div class="comment-body desc-text">${renderMarkdown(book.description)}</div>
+      <button type="button" class="cmd-btn desc-toggle">${expanded ? "[hide]" : "...[show]"}</button>
+    </div>
+  `;
+}
+
+function updateDescriptionFit(wrap) {
+  if (!wrap || !wrap.classList.contains("collapsed")) return;
+  const text = wrap.querySelector(".desc-text");
+  wrap.classList.toggle("fits", text.scrollHeight <= text.clientHeight + 1);
+}
+
+const descriptionObserver =
+  typeof ResizeObserver === "undefined"
+    ? null
+    : new ResizeObserver((entries) => {
+        entries.forEach((entry) => updateDescriptionFit(entry.target.closest(".book-description")));
+      });
+
+// Call after (re)rendering descriptions so the observer tracks the current elements only.
+function watchDescriptions() {
+  if (!descriptionObserver) return;
+  descriptionObserver.disconnect();
+  document.querySelectorAll(".book-description .desc-text").forEach((t) => descriptionObserver.observe(t));
+}
+
 // --- Render Books & Up Next Poll ---
 function createStandardBookRow(book) {
   const bookComments = state.comments.filter((c) => String(c.book_id) === String(book.book_id));
@@ -486,6 +523,7 @@ function createStandardBookRow(book) {
         by ${escapeHtml(book.author)}
         ${book.total_pages ? `| ${escapeHtml(book.total_pages)} pages` : ""}
       </div>
+      ${descriptionHtml(book)}
     </div>
     <div class="book-right-meta dim">
       <span>
@@ -566,7 +604,7 @@ function renderBooks() {
             by ${escapeHtml(book.author)}
             ${book.total_pages ? `| ${escapeHtml(book.total_pages)} pages` : ""}
           </div>
-          ${hasText(book.description) ? `<div class="comment-body book-description">${renderMarkdown(book.description)}</div>` : ""}
+          ${descriptionHtml(book)}
           <div class="dim">
             <span class="glow-gold bold">${bookVotes.length} vote${bookVotes.length === 1 ? "" : "s"}</span>
             ${bookVotes.length > 0 ? `(${voterNamesHtml})` : ""}
@@ -639,6 +677,8 @@ function renderBooks() {
   } else {
     el.completedSection.classList.add("hidden");
   }
+
+  watchDescriptions();
 }
 
 function openBook(bookId) {
@@ -1059,8 +1099,8 @@ function renderReadingView() {
 
   el.activeBookTitle.textContent = `--- ${book.title} ---`;
   el.activeBookMeta.textContent = `by ${book.author}${book.total_pages ? ` (${book.total_pages} pages)` : ""} | Status: ${book.status || "Active"}`;
-  el.activeBookDescription.innerHTML = hasText(book.description) ? renderMarkdown(book.description) : "";
-  el.activeBookDescription.classList.toggle("hidden", !hasText(book.description));
+  el.activeBookDescription.innerHTML = descriptionHtml(book);
+  watchDescriptions();
 
   const currentPage = Number(state.progress[book.book_id] ?? 0);
   el.currentPageInput.value = currentPage;
@@ -1171,6 +1211,23 @@ async function saveProgressEverywhere(bookId, page) {
 // --- Event Listeners ---
 enforceIntegerInput(el.commentPage);
 enforceIntegerInput(el.currentPageInput);
+
+// Description "...[show]" / "[hide]" toggles. One listener for the whole page, since book rows
+// are rebuilt often. Toggles in place (no re-render) and remembers expanded books in state.
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".desc-toggle");
+  if (!btn) return;
+  const wrap = btn.closest(".book-description");
+  const expand = wrap.classList.contains("collapsed");
+  wrap.classList.toggle("collapsed", !expand);
+  btn.textContent = expand ? "[hide]" : "...[show]";
+  if (expand) {
+    state.expandedDescriptions.add(wrap.dataset.bookId);
+  } else {
+    state.expandedDescriptions.delete(wrap.dataset.bookId);
+    updateDescriptionFit(wrap);
+  }
+});
 
 el.navUser.addEventListener("click", cycleNameColor);
 el.btnNameColor.addEventListener("click", cycleNameColor);

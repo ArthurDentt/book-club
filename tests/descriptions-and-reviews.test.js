@@ -41,15 +41,20 @@ describe("book descriptions", () => {
     assert.equal(pollRow("Beloved").querySelector(".book-description"), null);
   });
 
-  test("show under the title on the book page, and are hidden when empty", async () => {
+  test("show under the title on the book page, and are absent when empty", async () => {
     app = await loadApp({ seed: seed() });
     app.openBook("Dune");
-    assert.equal(app.$("#active-book-description").textContent.trim(), "A desert planet.");
-    assert.ok(!app.$("#active-book-description").classList.contains("hidden"));
+    assert.equal(app.$("#active-book-description .desc-text").textContent.trim(), "A desert planet.");
 
     app.$("#btn-back-books").click();
     app.openBook("Beloved");
-    assert.ok(app.$("#active-book-description").classList.contains("hidden"));
+    assert.equal(app.$("#active-book-description .book-description"), null);
+  });
+
+  test("show in the Currently Reading list too", async () => {
+    app = await loadApp({ seed: seed() });
+    const row = app.$$("#active-book-list .book-item").find((li) => li.textContent.includes("Dune"));
+    assert.equal(row.querySelector(".desc-text").textContent.trim(), "A desert planet.");
   });
 
   test("nominating a book with a description saves and shows it", async () => {
@@ -74,6 +79,88 @@ describe("book descriptions", () => {
     await app.settle();
 
     assert.match(app.$("#global-msg").textContent, /didn't save the description/);
+  });
+});
+
+describe("collapsible descriptions", () => {
+  const LONG = "A sweeping story about many things, told at great length. ".repeat(8).trim();
+
+  function longSeed() {
+    const s = seed();
+    s.books[0].description = LONG; // Dune (Currently Reading)
+    s.books[1].description = LONG; // Ulysses (Up Next)
+    return s;
+  }
+
+  const descIn = (listId, title) =>
+    app.$$(`#${listId} .book-item`).find((li) => li.textContent.includes(title)).querySelector(".book-description");
+
+  for (const [listId, title] of [["active-book-list", "Dune"], ["up-next-list", "Ulysses"]]) {
+    test(`in #${listId}: start collapsed; [show] expands and [hide] collapses`, async () => {
+      app = await loadApp({ seed: longSeed() });
+      const desc = descIn(listId, title);
+      const toggle = desc.querySelector(".desc-toggle");
+      assert.ok(desc.classList.contains("collapsed"));
+      assert.equal(toggle.textContent, "...[show]");
+
+      toggle.click();
+      assert.ok(!desc.classList.contains("collapsed"));
+      assert.equal(toggle.textContent, "[hide]");
+
+      toggle.click();
+      assert.ok(desc.classList.contains("collapsed"));
+      assert.equal(toggle.textContent, "...[show]");
+    });
+  }
+
+  test("the book page uses the same collapsible description", async () => {
+    app = await loadApp({ seed: longSeed() });
+    app.openBook("Dune");
+    const desc = app.$("#active-book-description .book-description");
+    assert.ok(desc.classList.contains("collapsed"));
+    desc.querySelector(".desc-toggle").click();
+    assert.ok(!desc.classList.contains("collapsed"));
+  });
+
+  test("an expanded description stays open when the list re-renders", async () => {
+    app = await loadApp({ seed: longSeed() });
+    descIn("up-next-list", "Ulysses").querySelector(".desc-toggle").click();
+
+    pollRow("Ulysses").querySelector(".vote-btn").click(); // re-renders the book lists
+    await app.settle();
+    const desc = descIn("up-next-list", "Ulysses");
+    assert.ok(!desc.classList.contains("collapsed"));
+    assert.equal(desc.querySelector(".desc-toggle").textContent, "[hide]");
+  });
+
+  test("hides the [show] button when the text already fits in two lines", async () => {
+    // jsdom has no layout, so fake it: long text is 90px tall, short is 30px,
+    // and a collapsed box is capped at 45px (two lines).
+    const setup = (w) => {
+      w.ResizeObserver = class {
+        constructor(cb) { this.cb = cb; }
+        observe(el) { this.cb([{ target: el }]); }
+        disconnect() {}
+      };
+      Object.defineProperty(w.HTMLElement.prototype, "scrollHeight", {
+        get() { return this.textContent.length > 100 ? 90 : 30; }
+      });
+      Object.defineProperty(w.HTMLElement.prototype, "clientHeight", {
+        get() { return this.closest(".collapsed") ? Math.min(this.scrollHeight, 45) : this.scrollHeight; }
+      });
+    };
+    const s = seed();
+    s.books[1].description = LONG; // Ulysses long, Dune stays short
+    app = await loadApp({ seed: s, setup });
+
+    assert.ok(descIn("active-book-list", "Dune").classList.contains("fits"));
+    const long = descIn("up-next-list", "Ulysses");
+    assert.ok(!long.classList.contains("fits"));
+
+    // Expanding and collapsing again re-measures and keeps the button.
+    long.querySelector(".desc-toggle").click();
+    long.querySelector(".desc-toggle").click();
+    assert.ok(!long.classList.contains("fits"));
   });
 });
 
