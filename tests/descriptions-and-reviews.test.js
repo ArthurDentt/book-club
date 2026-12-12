@@ -61,6 +61,7 @@ describe("book descriptions", () => {
     app = await loadApp({ seed: seed() });
     app.$("#new-book-title").value = "Middlemarch";
     app.$("#new-book-author").value = "George Eliot";
+    app.$("#new-book-pages").value = "880";
     app.$("#new-book-description").value = "  Village life, but *gripping*.  ";
     app.submit(app.$("#add-book-form"));
     await app.settle();
@@ -74,6 +75,7 @@ describe("book descriptions", () => {
     app = await loadApp({ seed: seed(), handlers: outdatedBackend(() => app) });
     app.$("#new-book-title").value = "Middlemarch";
     app.$("#new-book-author").value = "George Eliot";
+    app.$("#new-book-pages").value = "880";
     app.$("#new-book-description").value = "Village life";
     app.submit(app.$("#add-book-form"));
     await app.settle();
@@ -171,8 +173,17 @@ describe("review final thoughts", () => {
 
     assert.ok(!finalThoughts().classList.contains("hidden"));
     assert.doesNotMatch(finalThoughts().textContent, /ending was wild/);
-    assert.match(finalThoughts().textContent, /1 final thought hidden/);
-    assert.match(finalThoughts().textContent, /Reach page 400/);
+    assert.match(finalThoughts().textContent, /1 final thought from others hidden/);
+    assert.match(finalThoughts().textContent, /Set "Show Comments Up To" to 400 \(the last page\)/);
+  });
+
+  test("stay hidden one page before the end", async () => {
+    app = await loadApp({ seed: seed() });
+    app.openBook("Dune");
+    app.$("#current-page-input").value = "399";
+    app.submit(app.$("#page-filter-form"));
+    await app.settle();
+    assert.doesNotMatch(finalThoughts().textContent, /ending was wild/);
   });
 
   test("'Show anyway' reveals them, but only until you leave the book", async () => {
@@ -180,6 +191,7 @@ describe("review final thoughts", () => {
     app.openBook("Dune");
     app.$(".btn-reveal-final").click();
     assert.match(finalThoughts().textContent, /ending was wild/);
+    assert.doesNotMatch(finalThoughts().textContent, /hidden/);
 
     app.$("#btn-back-books").click();
     app.openBook("Dune");
@@ -195,9 +207,10 @@ describe("review final thoughts", () => {
 
     assert.match(finalThoughts().textContent, /ending was wild/);
     assert.match(finalThoughts().textContent, /@Alex\s+\*\*\*\*\*/);
+    assert.doesNotMatch(finalThoughts().textContent, /hidden/);
   });
 
-  test("leaving your own review saves your text and unlocks everyone's", async () => {
+  test("leaving your own review shows your text but doesn't unlock anyone else's", async () => {
     app = await loadApp({ seed: seed() });
     app.openBook("Dune");
     app.$('.rating-btn[data-rating="4"]').click();
@@ -207,9 +220,23 @@ describe("review final thoughts", () => {
 
     const saved = app.backend.db.reviews.find((r) => r.author_name === "Kyle");
     assert.equal(saved.review_text, "Spice must flow");
-    assert.match(finalThoughts().textContent, /ending was wild/);
     assert.match(finalThoughts().textContent, /Spice must flow/);
+    assert.doesNotMatch(finalThoughts().textContent, /ending was wild/);
+    assert.match(finalThoughts().textContent, /1 final thought from others hidden/);
     assert.match(app.$("#global-msg").textContent, /saved!/);
+  });
+
+  test("for an older book with no page count, only 'Show anyway' reveals them", async () => {
+    const s = seed();
+    s.books[2].total_pages = 0; // Beloved
+    s.reviews.push({ book_id: "b3", author_name: "Alex", rating: 4, review_text: "Haunting ending" });
+    app = await loadApp({ seed: s });
+    app.openBook("Beloved");
+
+    assert.doesNotMatch(finalThoughts().textContent, /Haunting ending/);
+    assert.match(finalThoughts().textContent, /no page count/);
+    app.$(".btn-reveal-final").click();
+    assert.match(finalThoughts().textContent, /Haunting ending/);
   });
 
   test("reopening a book pre-fills your saved final thoughts", async () => {

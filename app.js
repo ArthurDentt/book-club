@@ -742,12 +742,14 @@ function renderReviews(bookId) {
   updateRatingButtons();
 }
 
-// Written reviews tend to discuss the ending, so they stay hidden until you've reached the
-// last page or left your own review (or click "Show anyway").
+// Other people's written reviews tend to discuss the ending, so they stay hidden until your page
+// ("Show Comments Up To") reaches the book's last page, or you click "Show anyway" (until you
+// leave the book). Your own final thoughts always show.
 function renderFinalThoughts(book) {
   const me = String(state.userName).trim().toLowerCase();
-  const bookReviews = state.reviews.filter((r) => String(r.book_id) === String(book.book_id));
-  const withText = bookReviews.filter((r) => hasText(r.review_text));
+  const withText = state.reviews.filter(
+    (r) => String(r.book_id) === String(book.book_id) && hasText(r.review_text)
+  );
 
   el.finalThoughtsList.innerHTML = "";
   el.finalThoughtsSection.classList.toggle("hidden", withText.length === 0);
@@ -755,24 +757,31 @@ function renderFinalThoughts(book) {
 
   const totalPages = Number(book.total_pages) || 0;
   const finished = totalPages > 0 && Number(state.progress[book.book_id] ?? 0) >= totalPages;
-  const reviewedIt = bookReviews.some((r) => String(r.author_name).trim().toLowerCase() === me);
+  const visible =
+    finished || state.revealFinalThoughts
+      ? withText
+      : withText.filter((r) => String(r.author_name).trim().toLowerCase() === me);
+  const hiddenCount = withText.length - visible.length;
 
-  if (!finished && !reviewedIt && !state.revealFinalThoughts) {
-    const unlockHint = totalPages > 0 ? `Reach page ${totalPages} or leave your own review` : "Leave your own review";
-    el.finalThoughtsList.innerHTML = `
-      <p class="dim">
-        &gt; ${withText.length} final thought${withText.length === 1 ? "" : "s"} hidden (may spoil the ending). ${unlockHint} to see them.
-        <button type="button" class="cmd-btn cmd-small cmd-dim btn-reveal-final">[ Show anyway ]</button>
-      </p>
+  if (hiddenCount > 0) {
+    const unlockHint =
+      totalPages > 0
+        ? `Set "Show Comments Up To" to ${totalPages} (the last page) to see them.`
+        : "This book has no page count.";
+    const hint = document.createElement("p");
+    hint.className = "dim";
+    hint.innerHTML = `
+      &gt; ${hiddenCount} final thought${hiddenCount === 1 ? "" : "s"} from others hidden (may spoil the ending). ${escapeHtml(unlockHint)}
+      <button type="button" class="cmd-btn cmd-small cmd-dim btn-reveal-final">[ Show anyway ]</button>
     `;
-    el.finalThoughtsList.querySelector(".btn-reveal-final").addEventListener("click", () => {
+    hint.querySelector(".btn-reveal-final").addEventListener("click", () => {
       state.revealFinalThoughts = true;
       renderFinalThoughts(book);
     });
-    return;
+    el.finalThoughtsList.appendChild(hint);
   }
 
-  withText.forEach((r) => {
+  visible.forEach((r) => {
     const validColor = NAME_COLORS.includes(r.name_color) ? r.name_color : "";
     const card = document.createElement("article");
     card.className = "comment-card";
@@ -1315,9 +1324,14 @@ el.addBookForm.addEventListener("submit", (e) => {
   runOnce("addBook", el.btnSaveBook, async () => {
     const title = el.newBookTitle.value.trim();
     const author = el.newBookAuthor.value.trim();
-    const total_pages = Number(el.newBookPages.value) || 0;
+    const total_pages = Number(el.newBookPages.value);
     const description = el.newBookDescription.value.trim();
     if (!title || !author) return;
+    // Page count is required: the spoiler shield and final thoughts depend on the last page.
+    if (!Number.isInteger(total_pages) || total_pages < 1) {
+      showMessage("Please enter the book's total page count (a whole number, 1 or more).", true);
+      return;
+    }
 
     try {
       const res = await apiRequest("addBook", {
