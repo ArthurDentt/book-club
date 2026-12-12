@@ -36,6 +36,7 @@ const state = {
   newBookStatus: "Up Next",
   selectedRating: null,
   revealFinalThoughts: false,
+  expandedDescriptions: new Set(),
   editingCommentId: null,
   replyingToCommentId: null,
   confirmDeleteId: null,
@@ -454,6 +455,42 @@ function syncProgressFromServer() {
   localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(state.progress));
 }
 
+// --- Collapsible Book Descriptions ---
+// Descriptions show two lines with "...[show]"; "[hide]" collapses them again. Expanded ones
+// stay open across re-renders. The button only appears if the text runs past two lines, which
+// needs real layout, so it's measured with a ResizeObserver (this also re-measures when a hidden
+// view becomes visible or the window is resized).
+function descriptionHtml(book) {
+  if (!hasText(book.description)) return "";
+  const expanded = state.expandedDescriptions.has(String(book.book_id));
+  return `
+    <div class="book-description${expanded ? "" : " collapsed"}" data-book-id="${escapeHtml(book.book_id)}">
+      <div class="comment-body desc-text">${renderMarkdown(book.description)}</div>
+      <button type="button" class="cmd-btn desc-toggle">${expanded ? "[hide]" : "...[show]"}</button>
+    </div>
+  `;
+}
+
+function updateDescriptionFit(wrap) {
+  if (!wrap || !wrap.classList.contains("collapsed")) return;
+  const text = wrap.querySelector(".desc-text");
+  wrap.classList.toggle("fits", text.scrollHeight <= text.clientHeight + 1);
+}
+
+const descriptionObserver =
+  typeof ResizeObserver === "undefined"
+    ? null
+    : new ResizeObserver((entries) => {
+        entries.forEach((entry) => updateDescriptionFit(entry.target.closest(".book-description")));
+      });
+
+// Call after (re)rendering descriptions so the observer tracks the current elements only.
+function watchDescriptions() {
+  if (!descriptionObserver) return;
+  descriptionObserver.disconnect();
+  document.querySelectorAll(".book-description .desc-text").forEach((t) => descriptionObserver.observe(t));
+}
+
 // --- Render Books & Up Next Poll ---
 function createStandardBookRow(book) {
   const bookComments = state.comments.filter((c) => String(c.book_id) === String(book.book_id));
@@ -486,6 +523,7 @@ function createStandardBookRow(book) {
         by ${escapeHtml(book.author)}
         ${book.total_pages ? `| ${escapeHtml(book.total_pages)} pages` : ""}
       </div>
+      ${descriptionHtml(book)}
     </div>
     <div class="book-right-meta dim">
       <span>
@@ -566,7 +604,7 @@ function renderBooks() {
             by ${escapeHtml(book.author)}
             ${book.total_pages ? `| ${escapeHtml(book.total_pages)} pages` : ""}
           </div>
-          ${hasText(book.description) ? `<div class="comment-body book-description">${renderMarkdown(book.description)}</div>` : ""}
+          ${descriptionHtml(book)}
           <div class="dim">
             <span class="glow-gold bold">${bookVotes.length} vote${bookVotes.length === 1 ? "" : "s"}</span>
             ${bookVotes.length > 0 ? `(${voterNamesHtml})` : ""}
@@ -639,6 +677,8 @@ function renderBooks() {
   } else {
     el.completedSection.classList.add("hidden");
   }
+
+  watchDescriptions();
 }
 
 function openBook(bookId) {
@@ -702,12 +742,14 @@ function renderReviews(bookId) {
   updateRatingButtons();
 }
 
-// Written reviews tend to discuss the ending, so they stay hidden until you've reached the
-// last page or left your own review (or click "Show anyway").
+// Other people's written reviews tend to discuss the ending, so they stay hidden until your page
+// ("Show Comments Up To") reaches the book's last page, or you click "Show anyway" (until you
+// leave the book). Your own final thoughts always show.
 function renderFinalThoughts(book) {
   const me = String(state.userName).trim().toLowerCase();
-  const bookReviews = state.reviews.filter((r) => String(r.book_id) === String(book.book_id));
-  const withText = bookReviews.filter((r) => hasText(r.review_text));
+  const withText = state.reviews.filter(
+    (r) => String(r.book_id) === String(book.book_id) && hasText(r.review_text)
+  );
 
   el.finalThoughtsList.innerHTML = "";
   el.finalThoughtsSection.classList.toggle("hidden", withText.length === 0);
@@ -715,24 +757,31 @@ function renderFinalThoughts(book) {
 
   const totalPages = Number(book.total_pages) || 0;
   const finished = totalPages > 0 && Number(state.progress[book.book_id] ?? 0) >= totalPages;
-  const reviewedIt = bookReviews.some((r) => String(r.author_name).trim().toLowerCase() === me);
+  const visible =
+    finished || state.revealFinalThoughts
+      ? withText
+      : withText.filter((r) => String(r.author_name).trim().toLowerCase() === me);
+  const hiddenCount = withText.length - visible.length;
 
-  if (!finished && !reviewedIt && !state.revealFinalThoughts) {
-    const unlockHint = totalPages > 0 ? `Reach page ${totalPages} or leave your own review` : "Leave your own review";
-    el.finalThoughtsList.innerHTML = `
-      <p class="dim">
-        &gt; ${withText.length} final thought${withText.length === 1 ? "" : "s"} hidden (may spoil the ending). ${unlockHint} to see them.
-        <button type="button" class="cmd-btn cmd-small cmd-dim btn-reveal-final">[ Show anyway ]</button>
-      </p>
+  if (hiddenCount > 0) {
+    const unlockHint =
+      totalPages > 0
+        ? `Set "Show Comments Up To" to ${totalPages} (the last page) to see them.`
+        : "This book has no page count.";
+    const hint = document.createElement("p");
+    hint.className = "dim";
+    hint.innerHTML = `
+      &gt; ${hiddenCount} final thought${hiddenCount === 1 ? "" : "s"} from others hidden (may spoil the ending). ${escapeHtml(unlockHint)}
+      <button type="button" class="cmd-btn cmd-small cmd-dim btn-reveal-final">[ Show anyway ]</button>
     `;
-    el.finalThoughtsList.querySelector(".btn-reveal-final").addEventListener("click", () => {
+    hint.querySelector(".btn-reveal-final").addEventListener("click", () => {
       state.revealFinalThoughts = true;
       renderFinalThoughts(book);
     });
-    return;
+    el.finalThoughtsList.appendChild(hint);
   }
 
-  withText.forEach((r) => {
+  visible.forEach((r) => {
     const validColor = NAME_COLORS.includes(r.name_color) ? r.name_color : "";
     const card = document.createElement("article");
     card.className = "comment-card";
@@ -1069,8 +1118,8 @@ function renderReadingView() {
 
   el.activeBookTitle.textContent = `--- ${book.title} ---`;
   el.activeBookMeta.textContent = `by ${book.author}${book.total_pages ? ` (${book.total_pages} pages)` : ""} | Status: ${book.status || "Active"}`;
-  el.activeBookDescription.innerHTML = hasText(book.description) ? renderMarkdown(book.description) : "";
-  el.activeBookDescription.classList.toggle("hidden", !hasText(book.description));
+  el.activeBookDescription.innerHTML = descriptionHtml(book);
+  watchDescriptions();
 
   const currentPage = Number(state.progress[book.book_id] ?? 0);
   el.currentPageInput.value = currentPage;
@@ -1182,6 +1231,23 @@ async function saveProgressEverywhere(bookId, page) {
 enforceIntegerInput(el.commentPage);
 enforceIntegerInput(el.currentPageInput);
 
+// Description "...[show]" / "[hide]" toggles. One listener for the whole page, since book rows
+// are rebuilt often. Toggles in place (no re-render) and remembers expanded books in state.
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".desc-toggle");
+  if (!btn) return;
+  const wrap = btn.closest(".book-description");
+  const expand = wrap.classList.contains("collapsed");
+  wrap.classList.toggle("collapsed", !expand);
+  btn.textContent = expand ? "[hide]" : "...[show]";
+  if (expand) {
+    state.expandedDescriptions.add(wrap.dataset.bookId);
+  } else {
+    state.expandedDescriptions.delete(wrap.dataset.bookId);
+    updateDescriptionFit(wrap);
+  }
+});
+
 el.navUser.addEventListener("click", cycleNameColor);
 el.btnNameColor.addEventListener("click", cycleNameColor);
 
@@ -1268,9 +1334,14 @@ el.addBookForm.addEventListener("submit", (e) => {
   runOnce("addBook", el.btnSaveBook, async () => {
     const title = el.newBookTitle.value.trim();
     const author = el.newBookAuthor.value.trim();
-    const total_pages = Number(el.newBookPages.value) || 0;
+    const total_pages = Number(el.newBookPages.value);
     const description = el.newBookDescription.value.trim();
     if (!title || !author) return;
+    // Page count is required: the spoiler shield and final thoughts depend on the last page.
+    if (!Number.isInteger(total_pages) || total_pages < 1) {
+      showMessage("Please enter the book's total page count (a whole number, 1 or more).", true);
+      return;
+    }
 
     try {
       const res = await apiRequest("addBook", {

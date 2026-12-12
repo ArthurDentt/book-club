@@ -120,8 +120,9 @@ function createFakeBackend(seed = {}) {
  * @param {number} [opts.latency=5] fake network delay in ms (needed for double-click tests)
  * @param {string} [opts.url] page address; defaults to a non-local host so the app uses PROD_API_URL
  * @param {object} [opts.handlers] replace fake backend actions, e.g. to simulate an outdated backend
+ * @param {function} [opts.setup] called with the window before app.js runs, e.g. to stub browser APIs
  */
-async function loadApp({ seed, storage = {}, loggedIn = true, userName = "Kyle", latency = 5, url = "https://book-club.test/", handlers = {} } = {}) {
+async function loadApp({ seed, storage = {}, loggedIn = true, userName = "Kyle", latency = 5, url = "https://book-club.test/", handlers = {}, setup } = {}) {
   const backend = createFakeBackend(seed);
   Object.assign(backend.handlers, handlers);
   const calls = [];
@@ -158,6 +159,7 @@ async function loadApp({ seed, storage = {}, loggedIn = true, userName = "Kyle",
     window.localStorage.setItem(k, typeof v === "string" ? v : JSON.stringify(v));
   }
 
+  setup?.(window);
   window.eval(APP_JS);
 
   const app = {

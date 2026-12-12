@@ -318,8 +318,40 @@ textarea:focus {
 }
 
 .book-description {
+  position: relative;
   margin-top: 6px;
   font-size: 0.9em;
+  line-height: 1.5;
+}
+
+/* Collapsed: show two lines (2 x line-height), with "...[show]" over the end of the second line */
+.book-description.collapsed .desc-text {
+  max-height: 3em;
+  overflow: hidden;
+}
+
+.desc-toggle {
+  font-size: inherit;
+  line-height: inherit;
+  padding: 0;
+  color: var(--dim);
+}
+
+.book-description.collapsed .desc-toggle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding-left: 2em;
+  background: linear-gradient(to right, transparent, var(--bg) 1.5em);
+}
+
+.book-item:hover .book-description.collapsed .desc-toggle {
+  background: linear-gradient(to right, transparent, color-mix(in srgb, var(--bg), white 2%) 1.5em);
+}
+
+/* Short descriptions that already fit in two lines don't need the button */
+.book-description.collapsed.fits .desc-toggle {
+  display: none;
 }
 
 .final-thoughts-list {

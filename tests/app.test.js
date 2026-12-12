@@ -118,6 +118,7 @@ describe("library", () => {
     app = await loadApp({ seed: seed() });
     app.$("#new-book-title").value = "Middlemarch";
     app.$("#new-book-author").value = "George Eliot";
+    app.$("#new-book-pages").value = "880";
     app.submit(app.$("#add-book-form"));
     app.submit(app.$("#add-book-form"));
     await app.settle();
@@ -125,6 +126,26 @@ describe("library", () => {
     assert.match(listText("up-next-list"), /Middlemarch/);
     assert.equal(app.callsTo("addBook").length, 1);
   });
+
+  test("the page count field is required in the form", async () => {
+    app = await loadApp({ seed: seed() });
+    assert.ok(app.$("#new-book-pages").required);
+  });
+
+  for (const pages of ["", "0", "-5", "12.5"]) {
+    test(`won't add a book with page count ${JSON.stringify(pages)}`, async () => {
+      app = await loadApp({ seed: seed() });
+      app.$("#new-book-title").value = "Middlemarch";
+      app.$("#new-book-author").value = "George Eliot";
+      app.$("#new-book-pages").value = pages;
+      app.submit(app.$("#add-book-form"));
+      await app.settle();
+
+      assert.equal(app.callsTo("addBook").length, 0);
+      assert.doesNotMatch(listText("up-next-list"), /Middlemarch/);
+      assert.match(app.$("#global-msg").textContent, /total page count/);
+    });
+  }
 
   test("marking a book completed moves it to the Completed list", async () => {
     app = await loadApp({ seed: seed() });

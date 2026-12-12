@@ -81,7 +81,7 @@
           </div>
           <div class="form-row">
             <label for="new-book-pages">Total Pages:</label>
-            <input type="number" id="new-book-pages" min="1" placeholder="496" />
+            <input type="number" id="new-book-pages" min="1" step="1" required placeholder="496" />
           </div>
           <div class="form-row">
             <label for="new-book-description">Description:</label>
@@ -112,7 +112,7 @@
           <div>
             <h2 id="active-book-title" class="glow-white"></h2>
             <p id="active-book-meta" class="dim"></p>
-            <div id="active-book-description" class="comment-body book-description hidden"></div>
+            <div id="active-book-description"></div>
           </div>
           <div>
             <button id="btn-refresh-comments" class="cmd-btn">[ Refresh ]</button>
@@ -197,7 +197,7 @@
           <div class="form-row">
             <label for="review-text">Final thoughts:</label>
             <textarea id="review-text" rows="4" placeholder="Your overall take on the book, spoilers welcome... (optional)"></textarea>
-            <span class="dim md-hint">Markdown supported. Others only see this once they finish the book.</span>
+            <span class="dim md-hint">Markdown supported. Hidden from others until they reach the last page (or click Show anyway).</span>
           </div>
           <div class="form-actions">
             <button type="submit" id="btn-submit-review" class="cmd-btn bold">[ Save Review ]</button>
