@@ -33,6 +33,12 @@ function createFakeBackend(seed = {}) {
   const handlers = {
     fetchData: () => ({ ...structuredClone(db) }),
 
+    // Canned answer; tests override it with loadApp({ handlers: { importBook } }) for other cases.
+    importBook: () => ({
+      found_by: "isbn",
+      book: { title: "Project Hail Mary", author: "Andy Weir", total_pages: 496, description: "A lone astronaut." }
+    }),
+
     addBook: (b) => {
       const book = { book_id: id("b"), title: b.title, author: b.author, total_pages: b.total_pages, description: b.description, status: b.status };
       db.books.push(book);

@@ -72,6 +72,14 @@
             <button type="button" class="cmd-btn status-choice-btn" data-status="Active">[ Active Reading ]</button>
           </div>
           <div class="form-row">
+            <label for="import-book-url">Fill in from a link:</label>
+            <div class="inline-form import-link-row">
+              <input type="text" id="import-book-url" inputmode="url" autocomplete="off" placeholder="Amazon or Goodreads link" />
+              <button type="button" id="btn-import-book" class="cmd-btn">[ Get Book Info ]</button>
+            </div>
+            <span class="dim md-hint">Amazon, Goodreads, or most book pages. Fills in the form below; check it before saving.</span>
+          </div>
+          <div class="form-row">
             <label for="new-book-title">Title:</label>
             <input type="text" id="new-book-title" required placeholder="Project Hail Mary" />
           </div>

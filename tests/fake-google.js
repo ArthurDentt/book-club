@@ -1,5 +1,5 @@
 // Runs Code.gs in Node with minimal stand-ins for the Apps Script services it uses
-// (SpreadsheetApp, ContentService, LockService, PropertiesService, Utilities).
+// (SpreadsheetApp, ContentService, LockService, PropertiesService, Utilities, UrlFetchApp).
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -41,9 +41,31 @@ function createSheet(rows) {
  * @param {object} opts
  * @param {object} opts.sheets  { SheetName: [[header...], [row...], ...] }
  * @param {object} [opts.properties]  script properties, e.g. { ACCESS_KEY: "pw" }
+ * @param {object} [opts.pages]  what UrlFetchApp returns per URL: { url: { code, body, headers } },
+ *   or { url: { throws: "message" } } to make it throw. A "*" entry matches any other URL.
+ *   Unknown URLs throw, like a DNS failure. Redirects (3xx + Location) are followed unless the
+ *   request sets followRedirects: false, like the real UrlFetchApp.
  */
-function loadBackend({ sheets, properties = {} }) {
+function loadBackend({ sheets, properties = {}, pages = {} }) {
   const sheetObjs = Object.fromEntries(Object.entries(sheets).map(([name, rows]) => [name, createSheet(rows)]));
+  const fetched = [];
+
+  function fetchUrl(url, options = {}, hops = 0) {
+    fetched.push(url);
+    const page = pages[url] ?? pages["*"];
+    if (!page) throw new Error(`DNS error: ${url}`);
+    if (page.throws) throw new Error(page.throws);
+    const code = page.code ?? 200;
+    const location = page.headers?.Location;
+    if (code >= 300 && code < 400 && location && options.followRedirects !== false && hops < 5) {
+      return fetchUrl(location, options, hops + 1);
+    }
+    return {
+      getResponseCode: () => code,
+      getContentText: () => (typeof page.body === "object" ? JSON.stringify(page.body) : page.body ?? ""),
+      getHeaders: () => page.headers ?? {}
+    };
+  }
 
   const context = {
     SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: (n) => sheetObjs[n] || null }) },
@@ -53,13 +75,15 @@ function loadBackend({ sheets, properties = {} }) {
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => properties[k] ?? null }) },
-    Utilities: { getUuid: () => crypto.randomUUID() }
+    Utilities: { getUuid: () => crypto.randomUUID() },
+    UrlFetchApp: { fetch: (url, options) => fetchUrl(url, options) }
   };
   vm.createContext(context);
   vm.runInContext(CODE, context);
 
   return {
     sheets: sheetObjs,
+    fetched, // every URL UrlFetchApp was asked for, in order
     post(payload) {
       const out = context.doPost({ postData: { contents: JSON.stringify(payload) } });
       return JSON.parse(out.content);

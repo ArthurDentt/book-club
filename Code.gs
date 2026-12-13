@@ -166,6 +166,11 @@ function doPost(e) {
       return jsonResponse({ ok: true, books, comments, reviews, progress, votes });
     }
 
+    // Look up a book from a link (read-only: only fills in the site's form, saves nothing)
+    if (action === "importBook") {
+      return jsonResponse(importBookFromUrl(String(payload.url || "").trim()));
+    }
+
     // 3. Write Actions
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
@@ -564,4 +569,432 @@ function jsonResponse(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ============================================================
+// Book import (fills in the "Add / Nominate a Book" form from a link; saves nothing)
+// The browser can't read other sites, so the backend fetches what it needs:
+// - Amazon pages are often behind a robot check, so they're never fetched. The link itself has
+//   the book's ID: print editions use their ISBN-10, which Open Library looks up; Kindle IDs
+//   (B0...) are looked up in Open Library's Amazon IDs.
+// - Goodreads and most other book sites describe the book as schema.org "Book" JSON-LD. The
+//   page's title, author and page count win (they're for the edition linked); Open Library fills
+//   in anything missing (Goodreads has no description in its data) by ISBN.
+// - Short links (a.co, amzn.to, ...) are followed to the full link first.
+// - If all else fails, the title words in the link (Amazon and Goodreads include them) are
+//   searched for. found_by is then "title", and the site asks the person to double-check.
+// ============================================================
+
+const OPEN_LIBRARY = "https://openlibrary.org";
+const OPEN_LIBRARY_SEARCH_FIELDS = "key,title,author_name,number_of_pages_median";
+const AMAZON_SHORT_HOSTS = /^(a\.co|amzn\.to|amzn\.eu|amzn\.asia|amzn\.com)$/i;
+const BLOCKED_PAGE_TITLES = /^(just a moment|attention required|access denied|robot check|are you a robot|amazon\.com$|page not found|404\b|403\b)/i;
+
+// Returns { ok, found_by, book: { title, author, total_pages, description } } or { ok: false, error }.
+// found_by: "isbn", "amazon_id", "page" (the page's own book data), "page_title" (only the page's
+// title was found) or "title" (a search by the title words in the link).
+function importBookFromUrl(url) {
+  if (!/^https?:\/\/\S+$/i.test(url)) {
+    return { ok: false, error: "That doesn't look like a web link. It should start with http:// or https://." };
+  }
+  try {
+    return lookUpBook(url);
+  } catch (err) {
+    if (isPermissionError(err)) {
+      // "Specified permissions are not sufficient" means appsscript.json lists its permissions
+      // (oauthScopes) without this one; otherwise it just hasn't been approved yet.
+      const fix = /not sufficient/i.test(String(err.message))
+        ? "Add https://www.googleapis.com/auth/script.external_request to oauthScopes in appsscript.json, then run authorizeExternalRequests"
+        : "In the Apps Script editor, run authorizeExternalRequests once and approve the permission";
+      return { ok: false, error: "The backend isn't allowed to make web requests yet. " + fix + " (see README)." };
+    }
+    throw err;
+  }
+}
+
+// Run this once from the Apps Script editor (pick it in the function menu next to Debug, then press
+// Run) to grant "Connect to an external service", which book import needs. When a script gains a
+// new permission, redeploying doesn't always ask for it, and web requests fail until it's granted.
+function authorizeExternalRequests() {
+  const code = UrlFetchApp.fetch(OPEN_LIBRARY + "/search.json?q=test&limit=1", { muteHttpExceptions: true }).getResponseCode();
+  console.log("Web requests work: Open Library answered with status " + code + ".");
+}
+
+// UrlFetchApp throws this (rather than returning an error status) when the permission is missing.
+function isPermissionError(err) {
+  return /permission|authoriz/i.test(String(err && err.message));
+}
+
+function lookUpBook(url) {
+  let link = url;
+  if (AMAZON_SHORT_HOSTS.test(urlHost(link))) {
+    link = followRedirects(link);
+    if (!link) {
+      return { ok: false, error: "Couldn't open that Amazon link. Try copying the full link from the book's page." };
+    }
+  }
+
+  let found = isAmazonHost(urlHost(link)) ? bookFromAmazonLink(link) : bookFromPage(link);
+  if (found.book) fillFromOpenLibrary(found.book, found.found_by === "page");
+
+  // Nothing yet (an ISBN Open Library doesn't know, a blocked page...): try the title words in the link.
+  if (!found.book || !found.book.title) {
+    const doc = searchByLinkWords(link);
+    if (doc) {
+      found = { book: bookFromSearchDoc(doc), found_by: "title" };
+      fillFromOpenLibrary(found.book, false);
+    }
+  }
+
+  if (!found.book || !found.book.title) {
+    return { ok: false, error: found.error || "Couldn't find that book. You can type it in instead." };
+  }
+  const b = found.book;
+  return {
+    ok: true,
+    found_by: found.found_by,
+    book: { title: b.title, author: b.author, total_pages: b.total_pages, description: b.description }
+  };
+}
+
+function emptyBook(fields) {
+  return Object.assign({ title: "", author: "", total_pages: 0, description: "", isbn: "", work_key: "" }, fields);
+}
+
+// --- Amazon ---
+
+function isAmazonHost(host) {
+  return /(^|\.)amazon\.[a-z.]+$/i.test(host);
+}
+
+// The 10-character product ID in links like /dp/0593135202, /gp/product/B08FHBV4ZX or /gp/aw/d/...
+function amazonId(link) {
+  const m = link.match(/\/(?:dp|gp\/product|gp\/aw\/d|exec\/obidos\/ASIN|o\/ASIN)\/([A-Z0-9]{10})(?:[/?#]|$)/i);
+  return m ? m[1].toUpperCase() : "";
+}
+
+function bookFromAmazonLink(link) {
+  const id = amazonId(link);
+  if (/^\d{9}[\dX]$/.test(id)) {
+    return { book: emptyBook({ isbn: id }), found_by: "isbn" }; // print books: the ID is the ISBN-10
+  }
+  if (id) {
+    const doc = openLibrarySearch("q=" + encodeURIComponent("id_amazon:" + id));
+    if (doc) return { book: bookFromSearchDoc(doc), found_by: "amazon_id" };
+  }
+  return { error: "Couldn't work out which book that Amazon link is for. Try the paperback or hardcover page, or type it in." };
+}
+
+// Follows a short link's redirects (without loading the final page) and returns the full link.
+function followRedirects(url) {
+  let current = url;
+  for (let hop = 0; hop < 5; hop++) {
+    let res;
+    try {
+      res = UrlFetchApp.fetch(current, { muteHttpExceptions: true, followRedirects: false });
+    } catch (err) {
+      if (isPermissionError(err)) throw err;
+      return "";
+    }
+    const code = res.getResponseCode();
+    if (code < 300 || code >= 400) return code < 300 ? current : "";
+    const headers = res.getHeaders();
+    const location = headers.Location || headers.location || "";
+    if (!location) return "";
+    current = absoluteUrl(location, current);
+    if (isAmazonHost(urlHost(current))) return current;
+  }
+  return "";
+}
+
+// --- Other book sites (Goodreads etc.) ---
+
+function bookFromPage(link) {
+  let html = "";
+  let error = "";
+  try {
+    const res = UrlFetchApp.fetch(link, { muteHttpExceptions: true, followRedirects: true });
+    const code = res.getResponseCode();
+    if (code >= 400) {
+      error = "That website wouldn't share the page (error " + code + "). You can type the book in instead.";
+    } else {
+      html = res.getContentText();
+    }
+  } catch (err) {
+    if (isPermissionError(err)) throw err;
+    error = "Couldn't reach that website. Check the link, or type the book in instead.";
+  }
+
+  if (html && looksBlocked(html)) {
+    html = "";
+    error = "That website wouldn't share the page. You can type the book in instead.";
+  }
+
+  if (html) {
+    const node = findJsonLdBook(html);
+    if (node) {
+      const book = bookFromJsonLd(node);
+      if (book.title || book.isbn) return { book: book, found_by: "page" };
+    }
+    const isbn = cleanIsbn(metaContent(html, "books:isbn") || metaContent(html, "book:isbn") || isbnInLink(link));
+    if (isbn) return { book: emptyBook({ isbn: isbn }), found_by: "isbn" };
+    const title = metaContent(html, "og:title") || pageTitle(html);
+    if (title) return { book: emptyBook({ title: title }), found_by: "page_title" };
+    return { error: "Couldn't find a book on that page. You can type it in instead." };
+  }
+
+  const isbn = isbnInLink(link);
+  if (isbn) return { book: emptyBook({ isbn: isbn }), found_by: "isbn" };
+  return { error: error };
+}
+
+// Bot-check pages sometimes come back looking like a normal page.
+function looksBlocked(html) {
+  return BLOCKED_PAGE_TITLES.test(pageTitle(html)) || (html.length < 20000 && /captcha/i.test(html));
+}
+
+function findJsonLdBook(html) {
+  const re = /<script\b[^>]*type\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = re.exec(html)) !== null) {
+    let data;
+    try {
+      // Some pages wrap the JSON in an HTML comment or //<![CDATA[ ... //]]>.
+      data = JSON.parse(match[1]
+        .replace(/^\s*(\/\/\s*)?(<!--|<!\[CDATA\[)/, "")
+        .replace(/(\/\/\s*)?(-->|\]\]>)\s*$/, ""));
+    } catch (err) {
+      continue;
+    }
+    const book = findBookNode(data, 0);
+    if (book) return book;
+  }
+  return null;
+}
+
+function nodeTypes(node) {
+  const t = node["@type"];
+  return (Array.isArray(t) ? t : [t]).map(function (x) { return String(x || ""); });
+}
+
+// Books can sit at the top level, in an array, in "@graph", or under mainEntity.
+function findBookNode(data, depth) {
+  if (!data || typeof data !== "object" || depth > 6) return null;
+  if (Array.isArray(data)) {
+    for (let i = 0; i < data.length; i++) {
+      const found = findBookNode(data[i], depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  const types = nodeTypes(data);
+  if (types.indexOf("Book") !== -1 || types.indexOf("Audiobook") !== -1) return data;
+  return findBookNode(data["@graph"], depth + 1) || findBookNode(data.mainEntity, depth + 1);
+}
+
+// Page counts and ISBNs are sometimes only on the editions listed in workExample.
+function bookFromJsonLd(node) {
+  const editions = asArray(node.workExample);
+  function fromEditions(key) {
+    for (let i = 0; i < editions.length; i++) {
+      if (editions[i] && editions[i][key]) return editions[i][key];
+    }
+    return "";
+  }
+  return emptyBook({
+    title: cleanText(node.name),
+    author: asArray(node.author)
+      .map(function (a) { return cleanText(a && typeof a === "object" ? a.name : a); })
+      .filter(Boolean)
+      .join(", "),
+    total_pages: Number(node.numberOfPages || fromEditions("numberOfPages")) || 0,
+    description: descriptionText(node.description),
+    isbn: cleanIsbn(node.isbn || fromEditions("isbn"))
+  });
+}
+
+// --- Open Library (free, no key needed) ---
+
+// Fills in whatever the book is missing. Uses its ISBN if known; otherwise, if allowed, searches
+// by title and author (only trusting a result with the same title).
+function fillFromOpenLibrary(book, allowTitleSearch) {
+  let extra = null;
+  if (book.isbn) {
+    extra = openLibraryByIsbn(book.isbn);
+  } else if (allowTitleSearch && book.title && !(book.author && book.total_pages && book.description)) {
+    const doc = openLibrarySearch("q=" + encodeURIComponent((book.title + " " + book.author).trim()));
+    if (doc && comparableTitle(doc.title) === comparableTitle(book.title)) extra = bookFromSearchDoc(doc);
+  }
+  if (extra) {
+    ["title", "author", "total_pages", "description", "work_key"].forEach(function (key) {
+      if (!book[key] && extra[key]) book[key] = extra[key];
+    });
+  }
+  if (!book.description && book.work_key) {
+    book.description = openLibraryWorkDescription(book.work_key);
+  }
+}
+
+function openLibraryByIsbn(isbn) {
+  const edition = fetchJson(OPEN_LIBRARY + "/isbn/" + isbn + ".json");
+  const doc = openLibrarySearch("isbn=" + isbn);
+  if (!edition && !doc) return null;
+
+  const book = doc ? bookFromSearchDoc(doc) : emptyBook({});
+  if (edition) {
+    book.title = cleanText(edition.title) || book.title;
+    book.total_pages = Number(edition.number_of_pages) || book.total_pages; // this exact edition
+    book.description = descriptionText(edition.description) || book.description;
+    if (!book.work_key && edition.works && edition.works[0]) book.work_key = String(edition.works[0].key || "");
+  }
+  return book;
+}
+
+function openLibrarySearch(params) {
+  const data = fetchJson(OPEN_LIBRARY + "/search.json?" + params + "&fields=" + OPEN_LIBRARY_SEARCH_FIELDS + "&limit=1");
+  return data && data.docs && data.docs[0] ? data.docs[0] : null;
+}
+
+function bookFromSearchDoc(doc) {
+  return emptyBook({
+    title: cleanText(doc.title),
+    author: asArray(doc.author_name).map(cleanText).filter(Boolean).join(", "),
+    total_pages: Number(doc.number_of_pages_median) || 0,
+    work_key: String(doc.key || "")
+  });
+}
+
+function openLibraryWorkDescription(workKey) {
+  if (!/^\/works\/OL\w+W$/.test(workKey)) return "";
+  const work = fetchJson(OPEN_LIBRARY + workKey + ".json");
+  return work ? descriptionText(work.description) : "";
+}
+
+function searchByLinkWords(link) {
+  const words = titleWordsFromLink(link);
+  return words ? openLibrarySearch("q=" + encodeURIComponent(words)) : null;
+}
+
+// Amazon and Goodreads links usually include the title:
+// amazon.com/Project-Hail-Mary-Andy-Weir/dp/..., goodreads.com/book/show/54493401-project-hail-mary
+function titleWordsFromLink(link) {
+  const path = link.replace(/^https?:\/\/[^/]+/i, "").split(/[?#]/)[0];
+  const m = path.match(/^\/([^/]+)\/(?:dp|gp\/product)\//i) || path.match(/\/book\/show\/\d+[-.]([^/]+)/i);
+  if (!m) return "";
+  let words = m[1];
+  try {
+    words = decodeURIComponent(words);
+  } catch (err) {
+    // keep the raw text
+  }
+  words = words
+    .replace(/[-_.+]+/g, " ")
+    .replace(/\b(ebook|kindle|edition|hardcover|paperback)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /[a-z]/i.test(words) ? words : "";
+}
+
+function fetchJson(url) {
+  try {
+    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+    if (res.getResponseCode() !== 200) return null;
+    return JSON.parse(res.getContentText());
+  } catch (err) {
+    if (isPermissionError(err)) throw err;
+    return null;
+  }
+}
+
+// --- Small helpers ---
+
+function urlHost(url) {
+  const m = String(url).match(/^https?:\/\/([^/?#:]+)/i);
+  return m ? m[1].toLowerCase() : "";
+}
+
+function cleanIsbn(value) {
+  const isbn = String(asArray(value)[0] || "").replace(/[\s-]/g, "").toUpperCase();
+  return /^(97[89]\d{10}|\d{9}[\dX])$/.test(isbn) ? isbn : "";
+}
+
+// A 13-digit ISBN in the link itself, e.g. bookshop.org/p/books/.../9780593135204
+function isbnInLink(link) {
+  const m = String(link).match(/(?:^|\D)(97[89]\d{10})(?:\D|$)/);
+  return m ? m[1] : "";
+}
+
+function comparableTitle(title) {
+  return cleanText(title).toLowerCase().split(":")[0].replace(/[^a-z0-9]+/g, "");
+}
+
+function asArray(value) {
+  if (value === undefined || value === null || value === "") return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function absoluteUrl(value, pageUrl) {
+  const url = decodeEntities(String(value || "").trim());
+  if (/^https?:\/\//i.test(url)) return url;
+  if (/^\/\//.test(url)) return "https:" + url;
+  const origin = String(pageUrl || "").match(/^https?:\/\/[^/]+/i);
+  if (origin && /^\//.test(url)) return origin[0] + url;
+  return "";
+}
+
+function metaContent(html, name) {
+  const tags = html.match(/<meta\b[^>]*>/gi) || [];
+  for (let i = 0; i < tags.length; i++) {
+    const key = tags[i].match(/\b(?:property|name)\s*=\s*["']([^"']+)["']/i);
+    if (!key || key[1].toLowerCase() !== name) continue;
+    const content = tags[i].match(/\bcontent\s*=\s*"([^"]*)"|\bcontent\s*=\s*'([^']*)'/i);
+    if (content) return cleanText(content[1] !== undefined ? content[1] : content[2]);
+  }
+  return "";
+}
+
+function pageTitle(html) {
+  const m = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  return m ? cleanText(m[1]) : "";
+}
+
+// Decodes entities (twice, since some sites double-encode), strips tags, and collapses whitespace.
+function cleanText(value) {
+  if (value === undefined || value === null) return "";
+  return decodeEntities(decodeEntities(String(value)))
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[\s ]+/g, " ")
+    .trim();
+}
+
+// Like cleanText, but keeps paragraphs. Open Library descriptions can be a string or { value }.
+function descriptionText(value) {
+  const raw = value && typeof value === "object" ? value.value : value;
+  if (!raw) return "";
+  return decodeEntities(decodeEntities(String(raw)))
+    .replace(/\r\n?/g, "\n")
+    .replace(/<\s*br\b[^>]*>/gi, "\n")
+    .replace(/<\s*\/\s*p\s*>/gi, "\n\n")
+    .replace(/<[^>]*>/g, "")
+    .split("\n")
+    .map(function (line) { return line.replace(/[ \t ]+/g, " ").trim(); })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+const NAMED_ENTITIES = {
+  amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", ndash: "–", mdash: "—",
+  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", hellip: "…"
+};
+
+function decodeEntities(text) {
+  return String(text).replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, function (whole, code) {
+    if (code[0] === "#") {
+      const n = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : whole;
+    }
+    const named = NAMED_ENTITIES[code.toLowerCase()];
+    return named === undefined ? whole : named;
+  });
 }

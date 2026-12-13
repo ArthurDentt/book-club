@@ -4,7 +4,7 @@
 // The real backend, used by the hosted site.
 const PROD_API_URL = "https://script.google.com/macros/s/AKfycbzmRVz-AlJRc8M9n0jZllyoxurK5Wyd2Rr7SpaM6OvKWNPrFusyeZ93isCoR5Fh68GcXg/exec";
 // A copy of the backend for local previews, so testing never touches the real sheet (see README).
-const TEST_API_URL = "https://script.google.com/macros/s/AKfycbxA2wNLSH8Z6QLzlvMwlY32tItUxEViQz-tsu6qnZG3eauV7BbO3ZoeGMk-uOMhc0yIBw/exec";
+const TEST_API_URL = "https://script.google.com/macros/s/AKfycbw4KNMix7S1fDay9EBm3Tuop_Znjt8UHWauzgR1WYXVvhV2DOgtFAEV8h8Da9lEmxqxyw/exec";
 
 // Local previews (localhost, or opening index.html directly) always use the test backend.
 const IS_LOCAL = ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname);
@@ -75,6 +75,8 @@ const el = {
   newBookAuthor: document.getElementById("new-book-author"),
   newBookPages: document.getElementById("new-book-pages"),
   newBookDescription: document.getElementById("new-book-description"),
+  importBookUrl: document.getElementById("import-book-url"),
+  btnImportBook: document.getElementById("btn-import-book"),
 
   readingView: document.getElementById("reading-view"),
   activeBookTitle: document.getElementById("active-book-title"),
@@ -1317,6 +1319,56 @@ document.getElementById("btn-toggle-add-book").addEventListener("click", () => {
 
 document.getElementById("btn-cancel-add-book").addEventListener("click", () => {
   el.addBookForm.classList.add("hidden");
+});
+
+// Fill in the form from a link (Amazon, Goodreads, ...). The backend looks the book up;
+// nothing is saved until the person checks the form and presses Nominate / Save.
+function comparableTitle(title) {
+  return String(title ?? "").toLowerCase().split(":")[0].replace(/[^a-z0-9]+/g, "");
+}
+
+function importBookFromLink() {
+  runOnce("importBook", el.btnImportBook, async () => {
+    const url = el.importBookUrl.value.trim();
+    if (!url) {
+      showMessage("Paste a link to the book first.", true);
+      return;
+    }
+
+    try {
+      const { book, found_by } = await apiRequest("importBook", { url });
+      if (book.title) el.newBookTitle.value = book.title;
+      if (book.author) el.newBookAuthor.value = book.author;
+      if (book.total_pages) el.newBookPages.value = book.total_pages;
+      if (book.description) el.newBookDescription.value = book.description;
+
+      const parts = [
+        found_by === "title"
+          ? "Found a likely match by title. Double-check it's the right book."
+          : found_by === "page_title"
+            ? "Only found the title on that page."
+            : "Got it! Check it over."
+      ];
+      const missing = [!book.author && "author", !book.total_pages && "page count"].filter(Boolean);
+      if (missing.length) parts.push(`Please fill in the ${missing.join(" and ")}.`);
+      const duplicate = state.books.find((b) => comparableTitle(b.title) === comparableTitle(book.title));
+      if (duplicate) parts.push(`Heads up: "${duplicate.title}" is already on the list.`);
+      parts.push(`Then press ${el.btnSaveBook.textContent.trim()}.`);
+      showMessage(parts.join(" "));
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
+}
+
+el.btnImportBook.addEventListener("click", importBookFromLink);
+
+// Enter in the link box fetches the book instead of submitting the whole form.
+el.importBookUrl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    importBookFromLink();
+  }
 });
 
 el.addBookForm.addEventListener("submit", (e) => {
