@@ -119,3 +119,231 @@ describe("review final thoughts", () => {
     assert.equal(res.review.review_text, "");
   });
 });
+
+// The tests below pin down every action's response and what it writes to the sheet, so the
+// backend can be restructured without changing behavior.
+
+function seeded() {
+  const s = sheets();
+  s.Comments.push(
+    ["c1", "b1", "2026-11-02T00:00:00.000Z", "Alex", 10, "Top-level", "red", "", '{"plus1":["Sam"],"bang":[],"lol":[]}'],
+    ["c2", "b1", "2026-11-03T00:00:00.000Z", "Sam", 12, "A reply", "neon", " c1 ", "not json"],
+    ["", "", "", "", "", "", "", "", ""]
+  );
+  s.Progress.push(["p1", "b1", "2026-11-04T00:00:00.000Z", "Alex", 50.6, "blue"]);
+  s.Votes.push(["v1", "b3", "2026-11-05T00:00:00.000Z", "Alex", "green"]);
+  return loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } });
+}
+
+const post = (b, action, fields = {}) => b.post({ action, key: KEY, ...fields });
+const ID = /^[0-9a-f]{8}$/;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+describe("fetchData", () => {
+  test("turns every sheet's rows into objects, skipping blank rows", () => {
+    const res = post(seeded(), "fetchData");
+    assert.deepEqual(res.books[0], { book_id: "b1", title: "Dune", author: "Frank Herbert", total_pages: 400, status: "Active", description: "" });
+    assert.deepEqual(res.comments, [
+      {
+        comment_id: "c1", book_id: "b1", timestamp: "2026-11-02T00:00:00.000Z", author_name: "Alex", page_number: 10,
+        comment_text: "Top-level", name_color: "red", parent_id: "", reactions: { plus1: ["Sam"], bang: [], lol: [] }
+      },
+      {
+        comment_id: "c2", book_id: "b1", timestamp: "2026-11-03T00:00:00.000Z", author_name: "Sam", page_number: 12,
+        comment_text: "A reply", name_color: "", parent_id: "c1", reactions: { plus1: [], bang: [], lol: [] }
+      }
+    ]);
+    assert.deepEqual(res.reviews, [
+      { review_id: "r1", book_id: "b1", timestamp: "2026-11-01T00:00:00.000Z", author_name: "Alex", rating: 5, name_color: "red", review_text: "" }
+    ]);
+    assert.deepEqual(res.progress, [
+      { progress_id: "p1", book_id: "b1", timestamp: "2026-11-04T00:00:00.000Z", author_name: "Alex", current_page: 51, name_color: "blue" }
+    ]);
+    assert.deepEqual(res.votes, [
+      { vote_id: "v1", book_id: "b3", timestamp: "2026-11-05T00:00:00.000Z", author_name: "Alex", name_color: "green" }
+    ]);
+  });
+
+  test("clamps hand-edited ratings and pages", () => {
+    const s = sheets();
+    s.Reviews.push(["r2", "b1", "", "Sam", 9], ["r3", "b1", "", "Kim", "abc"]);
+    s.Progress.push(["p1", "b1", "", "Sam", -4]);
+    const res = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } }).post({ action: "fetchData", key: KEY });
+    assert.deepEqual(res.reviews.map((r) => r.rating), [5, 5, 0]);
+    assert.equal(res.progress[0].current_page, 0);
+  });
+
+  test("Reviews, Progress and Votes tabs are optional", () => {
+    const s = sheets();
+    delete s.Reviews;
+    delete s.Progress;
+    delete s.Votes;
+    const res = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } }).post({ action: "fetchData", key: KEY });
+    assert.deepEqual([res.reviews, res.progress, res.votes], [[], [], []]);
+  });
+});
+
+describe("books", () => {
+  test("addBook writes a row and returns the book", () => {
+    const b = seeded();
+    const res = post(b, "addBook", { title: " Emma ", author: " Austen ", total_pages: "320", status: "up next" });
+    assert.match(res.book.book_id, ID);
+    assert.deepEqual(res, { ok: true, book: { book_id: res.book.book_id, title: "Emma", author: "Austen", total_pages: 320, status: "Up Next", description: "" } });
+    assert.deepEqual(b.sheets.Books.rows.at(-1), [res.book.book_id, "Emma", "Austen", 320, "Up Next", ""]);
+  });
+
+  test("addBook needs a title and author", () => {
+    assert.deepEqual(post(seeded(), "addBook", { title: "T" }), { ok: false, error: "Title and author are required." });
+  });
+
+  test("updateBookStatus returns the new status, or an error for an unknown book", () => {
+    assert.deepEqual(post(seeded(), "updateBookStatus", { book_id: "b2", status: "Active" }), { ok: true, book_id: "b2", status: "Active" });
+    assert.deepEqual(post(seeded(), "updateBookStatus", { book_id: "zz", status: "Active" }), { ok: false, error: "Book not found." });
+  });
+});
+
+describe("votes", () => {
+  test("toggleVote adds a vote, then removes it (names match in any case)", () => {
+    const b = seeded();
+    const added = post(b, "toggleVote", { book_id: "b3", author_name: " Sam ", name_color: "PURPLE" });
+    assert.equal(added.voted, true);
+    assert.match(added.vote.timestamp, ISO);
+    assert.deepEqual(added.vote, { vote_id: added.vote.vote_id, book_id: "b3", timestamp: added.vote.timestamp, author_name: "Sam", name_color: "purple" });
+    assert.deepEqual(b.sheets.Votes.rows.at(-1), [added.vote.vote_id, "b3", added.vote.timestamp, "Sam", "purple"]);
+
+    const removed = post(b, "toggleVote", { book_id: "b3", author_name: "alex" });
+    assert.deepEqual(removed, { ok: true, voted: false, vote_id: "v1", book_id: "b3", author_name: "alex" });
+    assert.deepEqual(b.sheets.Votes.rows.map((r) => r[0]), ["vote_id", added.vote.vote_id]);
+  });
+
+  test("toggleVote errors", () => {
+    assert.deepEqual(post(seeded(), "toggleVote", { book_id: "b3" }), { ok: false, error: "Missing book ID or author name." });
+    const s = sheets();
+    delete s.Votes;
+    const res = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } }).post({ action: "toggleVote", key: KEY, book_id: "b3", author_name: "Sam" });
+    assert.deepEqual(res, { ok: false, error: "Votes sheet not found. Please add a 'Votes' tab." });
+  });
+});
+
+describe("comments", () => {
+  test("addComment writes a row with empty reactions and returns the comment", () => {
+    const b = seeded();
+    const res = post(b, "addComment", { book_id: "b1", author_name: " Kim ", page_number: "33", comment_text: " Hi ", name_color: "nope", parent_id: " c1 " });
+    const c = res.comment;
+    assert.match(c.comment_id, ID);
+    assert.match(c.timestamp, ISO);
+    assert.deepEqual(c, {
+      comment_id: c.comment_id, book_id: "b1", timestamp: c.timestamp, author_name: "Kim", page_number: 33,
+      comment_text: "Hi", name_color: "yellow", parent_id: "c1", reactions: { plus1: [], bang: [], lol: [] }
+    });
+    assert.deepEqual(b.sheets.Comments.rows.at(-1), [c.comment_id, "b1", c.timestamp, "Kim", 33, "Hi", "yellow", "c1", '{"plus1":[],"bang":[],"lol":[]}']);
+  });
+
+  test("addComment defaults to page 1 and needs a book, author and text", () => {
+    assert.equal(post(seeded(), "addComment", { book_id: "b1", author_name: "Kim", comment_text: "x" }).comment.page_number, 1);
+    assert.deepEqual(post(seeded(), "addComment", { book_id: "b1", author_name: "Kim" }), { ok: false, error: "Missing required comment fields." });
+  });
+
+  test("toggleReaction adds and removes a name (any case) and saves JSON in the reactions column", () => {
+    const b = seeded();
+    assert.deepEqual(post(b, "toggleReaction", { comment_id: "c1", author_name: "Kim", reaction_type: "lol" }), {
+      ok: true, comment_id: "c1", reactions: { plus1: ["Sam"], bang: [], lol: ["Kim"] }
+    });
+    assert.deepEqual(post(b, "toggleReaction", { comment_id: "c1", author_name: "sam", reaction_type: "plus1" }).reactions, { plus1: [], bang: [], lol: ["Kim"] });
+    assert.equal(b.sheets.Comments.rows[1][8], '{"plus1":[],"bang":[],"lol":["Kim"]}');
+  });
+
+  test("toggleReaction errors", () => {
+    assert.deepEqual(post(seeded(), "toggleReaction", { comment_id: "c1", author_name: "Kim", reaction_type: "heart" }), { ok: false, error: "Invalid reaction payload." });
+    assert.deepEqual(post(seeded(), "toggleReaction", { comment_id: "zz", author_name: "Kim", reaction_type: "lol" }), { ok: false, error: "Comment not found." });
+  });
+
+  test("editComment changes the page and text of your own comment", () => {
+    const b = seeded();
+    const res = post(b, "editComment", { comment_id: "c2", author_name: "sam", page_number: 14.4, comment_text: " Edited " });
+    assert.deepEqual(res, {
+      ok: true,
+      comment: {
+        comment_id: "c2", book_id: "b1", timestamp: "2026-11-03T00:00:00.000Z", author_name: "Sam", page_number: 14,
+        comment_text: "Edited", name_color: "", parent_id: "c1", reactions: { plus1: [], bang: [], lol: [] }
+      }
+    });
+    assert.deepEqual(b.sheets.Comments.rows[2].slice(4, 6), [14, "Edited"]);
+  });
+
+  test("editComment errors", () => {
+    const edit = { comment_id: "c1", author_name: "Sam", page_number: 1, comment_text: "x" };
+    assert.deepEqual(post(seeded(), "editComment", edit), { ok: false, error: "You can only edit your own comments." });
+    assert.deepEqual(post(seeded(), "editComment", { ...edit, comment_id: "zz" }), { ok: false, error: "Comment not found." });
+    assert.deepEqual(post(seeded(), "editComment", { ...edit, page_number: 0 }), { ok: false, error: "Invalid edit data." });
+  });
+
+  test("deleteComment removes your own comment and turns its replies into top-level comments", () => {
+    const b = seeded();
+    assert.deepEqual(post(b, "deleteComment", { comment_id: "c1", author_name: "ALEX" }), { ok: true, comment_id: "c1" });
+    assert.deepEqual(b.sheets.Comments.rows.map((r) => r[0]), ["comment_id", "c2", ""]);
+    assert.equal(b.sheets.Comments.rows[1][7], "");
+  });
+
+  test("deleteComment errors", () => {
+    assert.deepEqual(post(seeded(), "deleteComment", { comment_id: "c1", author_name: "Sam" }), { ok: false, error: "You can only delete your own comments." });
+    assert.deepEqual(post(seeded(), "deleteComment", { comment_id: "zz", author_name: "Sam" }), { ok: false, error: "Comment not found." });
+    assert.deepEqual(post(seeded(), "deleteComment", { comment_id: "c1" }), { ok: false, error: "Missing comment ID or author." });
+  });
+});
+
+describe("reviews and progress", () => {
+  test("addReview validates the rating and needs the Reviews tab", () => {
+    assert.deepEqual(post(seeded(), "addReview", { book_id: "b1", author_name: "Sam", rating: 6 }), { ok: false, error: "Invalid review data (rating must be 0 to 5)." });
+    const s = sheets();
+    delete s.Reviews;
+    const res = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } }).post({ action: "addReview", key: KEY, book_id: "b1", author_name: "Sam", rating: 3 });
+    assert.deepEqual(res, { ok: false, error: "Reviews sheet not found. Please add a 'Reviews' tab." });
+  });
+
+  test("addReview returns the whole saved review", () => {
+    const b = seeded();
+    const res = post(b, "addReview", { book_id: "b2", author_name: "Sam", rating: 3.6, name_color: "blue" });
+    const r = res.review;
+    assert.match(r.review_id, ID);
+    assert.deepEqual(res, { ok: true, updated: false, review: { review_id: r.review_id, book_id: "b2", timestamp: r.timestamp, author_name: "Sam", rating: 4, name_color: "blue", review_text: "" } });
+    assert.deepEqual(b.sheets.Reviews.rows.at(-1), [r.review_id, "b2", r.timestamp, "Sam", 4, "blue", ""]);
+    assert.deepEqual(post(b, "addReview", { book_id: "b1", author_name: "alex", rating: 1 }).review.review_id, "r1");
+  });
+
+  test("setProgress adds a row, then updates the same row for the same person and book", () => {
+    const b = seeded();
+    const added = post(b, "setProgress", { book_id: "b2", author_name: "Sam", current_page: "20", name_color: "red" });
+    const p = added.progress;
+    assert.match(p.progress_id, ID);
+    assert.match(p.timestamp, ISO);
+    assert.deepEqual(added, { ok: true, progress: { progress_id: p.progress_id, book_id: "b2", timestamp: p.timestamp, author_name: "Sam", current_page: 20, name_color: "red" } });
+    assert.deepEqual(b.sheets.Progress.rows.at(-1), [p.progress_id, "b2", p.timestamp, "Sam", 20, "red"]);
+
+    const updated = post(b, "setProgress", { book_id: "b1", author_name: "ALEX", current_page: 99.5 });
+    assert.deepEqual(updated, { ok: true, progress: { progress_id: "p1", book_id: "b1", timestamp: updated.progress.timestamp, author_name: "ALEX", current_page: 100, name_color: "yellow" } });
+    assert.deepEqual(b.sheets.Progress.rows[1], ["p1", "b1", updated.progress.timestamp, "ALEX", 100, "yellow"]);
+    assert.equal(b.sheets.Progress.rows.length, 3);
+  });
+
+  test("setProgress errors", () => {
+    assert.deepEqual(post(seeded(), "setProgress", { book_id: "b1", author_name: "Sam", current_page: -1 }), { ok: false, error: "Invalid progress data." });
+    const s = sheets();
+    delete s.Progress;
+    const res = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } }).post({ action: "setProgress", key: KEY, book_id: "b1", author_name: "Sam", current_page: 3 });
+    assert.deepEqual(res, { ok: false, error: "Progress sheet not found. Please add a 'Progress' tab." });
+  });
+});
+
+describe("other requests", () => {
+  test("an unknown action is an error", () => {
+    assert.deepEqual(post(seeded(), "launchRocket"), { ok: false, error: "Unknown action." });
+  });
+
+  // Writing cells as plain text is deliberately put off for now, so formulas still go in as typed.
+  test("text is written as is, so a comment starting with = is still a formula", () => {
+    const b = seeded();
+    post(b, "addComment", { book_id: "b1", author_name: "The Librarian", comment_text: "=1+1" });
+    assert.equal(b.sheets.Comments.rows.at(-1)[5], "=1+1");
+  });
+});
