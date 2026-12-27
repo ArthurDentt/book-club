@@ -25,12 +25,40 @@ Then open http://localhost:8000. A local preview always uses the **test backend*
 
 ## Backend
 
-The Apps Script code lives in [`Code.gs`](Code.gs). It's attached to the Google Sheet
-(**Extensions → Apps Script** in the sheet), and GitHub doesn't deploy it, so after changing it:
+The Apps Script code lives in [`Code.gs`](Code.gs), with its manifest in `appsscript.json`. It's
+attached to the Google Sheet (**Extensions → Apps Script** in the sheet), and GitHub doesn't deploy
+it. [clasp](https://github.com/google/clasp) does, so after changing it:
 
-1. Paste the new `Code.gs` over the code in the Apps Script editor and save.
-2. Choose **Deploy → Manage deployments → ✏️ Edit**, set *Version* to **New version**, and deploy.
-   The URL stays the same. (Do this for the test copy first, then the real one.)
+```sh
+npm run deploy:test   # push to the test copy and update its web app; try it with a local preview
+npm run deploy:prod   # then the real one (commit Code.gs first)
+```
+
+Each pushes `Code.gs` and `appsscript.json` (nothing else; `.claspignore` and a test make sure of
+that), then updates the existing web app deployment to a new version, so the URL stays the same.
+The deployment IDs are read from `TEST_API_URL` and `PROD_API_URL` in `app.js`.
+
+Other clasp commands work the same way: `npm run backend -- <command> <test|prod>`, e.g.
+`npm run backend -- open-script prod` to open the editor.
+
+#### Setting up clasp (one time)
+
+1. Turn on **Google Apps Script API** at <https://script.google.com/home/usersettings>.
+2. `npx clasp login` and approve the prompt (`npx clasp show-authorized-user` shows if you
+   already are).
+3. In each copy's Apps Script editor, open **Project Settings → IDs**, and paste the **Script ID**
+   into `scriptId` in `.clasp.test.json` and `.clasp.prod.json`. (Script IDs aren't secret: without
+   access to your Google account they do nothing.)
+4. Fetch the real manifest: `npm run backend -- pull prod`. This writes `appsscript.json`, and
+   also overwrites `Code.gs` with what's in the editor, so `git diff Code.gs` shows whether the
+   live code matches the repo. Commit `appsscript.json`.
+
+The deploy refuses to run if `appsscript.json` is missing, if its `webapp` settings aren't
+*Execute as: Me* (`USER_DEPLOYING`) and *Who has access: Anyone* (`ANYONE_ANONYMOUS`), or if it
+lists `oauthScopes` without the one book import needs (see below).
+
+**Without clasp:** paste the new `Code.gs` over the code in the Apps Script editor and save, then
+choose **Deploy → Manage deployments → ✏️ Edit**, set *Version* to **New version**, and deploy.
 
 **The password is not in the code.** It's stored in **Project Settings → Script Properties** as
 `ACCESS_KEY`. If that property is missing, the backend rejects every request.
@@ -55,14 +83,15 @@ Google Books was considered, but without an API key its shared daily quota is of
 **One-time permission:** book import needs the script to be allowed to **connect to an external
 service**. Do this in each copy (test and real):
 
-1. **Project Settings** → tick **Show "appsscript.json" manifest file in editor**. Open
-   `appsscript.json`. If it has an `"oauthScopes"` list, add
-   `"https://www.googleapis.com/auth/script.external_request"` to it (keep the others) and save.
-   When that list exists, Apps Script only grants what's on it, and running anything that needs
-   more fails with "Specified permissions are not sufficient".
+1. If `appsscript.json` has an `"oauthScopes"` list, it must include
+   `"https://www.googleapis.com/auth/script.external_request"` (keep the others). When that list
+   exists, Apps Script only grants what's on it, and running anything that needs more fails with
+   "Specified permissions are not sufficient". With clasp, edit the file here and it's pushed on the
+   next deploy. Without it: **Project Settings** → tick **Show "appsscript.json" manifest file in
+   editor**, and edit it there.
 2. Pick `authorizeExternalRequests` in the function menu (next to *Debug*), press **Run**, and
    approve the prompt. If it lists permissions with checkboxes, make sure that one is ticked.
-3. **Deploy → Manage deployments → ✏️ Edit → New version**, so the web app picks it up.
+3. Deploy again (`npm run deploy:test` / `deploy:prod`), so the web app picks it up.
 
 Until then, the site says "The backend isn't allowed to make web requests yet".
 
@@ -81,7 +110,8 @@ Newer columns can be blank on older rows.
 
 ## Tests
 
-The site itself has no build step; `package.json` exists only for the tests.
+The site itself has no build step; `package.json` exists only for the tests and for deploying the
+backend with clasp.
 
 ```sh
 npm install
@@ -93,3 +123,6 @@ npm test
 - **Backend tests** (`tests/backend.test.js`, `tests/book-import.test.js`) run the real `Code.gs`
   in Node with stand-ins for Google's Sheets, web requests and other services (`tests/fake-google.js`).
   Book import is tested against `tests/fixtures/` and canned Open Library responses.
+- **Deploy tests** (`tests/backend-deploy.test.js`) check that clasp would push only `Code.gs` and
+  `appsscript.json`, and that the deploy targets the two different deployments in `app.js`. They run
+  locally and don't need a clasp login.
