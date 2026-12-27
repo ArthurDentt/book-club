@@ -39,6 +39,30 @@ describe("login", () => {
     assert.ok(isHidden(app.$("#books-view")));
   });
 
+  test("with a saved key, the login screen doesn't flash up while the data loads", async () => {
+    let win;
+    let loginShownDuringLoad;
+    app = await loadApp({
+      seed: seed(),
+      url: "https://book-club.test/#/book/b1",
+      setup: (w) => (win = w),
+      handlers: {
+        fetchData: () => {
+          loginShownDuringLoad = !win.document.getElementById("login-view").classList.contains("hidden");
+          return seed();
+        }
+      }
+    });
+    assert.equal(loginShownDuringLoad, false);
+    assert.ok(!isHidden(app.$("#reading-view")));
+  });
+
+  test("a saved key that no longer works shows the login screen", async () => {
+    app = await loadApp({ seed: seed(), storage: { fbc_access_key: "old-key" } });
+    assert.ok(!isHidden(app.$("#login-view")));
+    assert.match(app.$("#global-msg").textContent, /Invalid access key/);
+  });
+
   test("rejects a wrong key and does not save it", async () => {
     app = await loadApp({ loggedIn: false, seed: seed() });
     app.$("#login-name").value = "Kyle";
@@ -153,6 +177,97 @@ describe("library", () => {
     await app.settle();
     assert.match(listText("completed-book-list"), /Dune/);
     assert.equal(app.backend.db.books.find((b) => b.book_id === "b1").status, "Completed");
+  });
+});
+
+describe("page address (routing)", () => {
+  const hash = () => app.window.location.hash;
+  const onBookPage = () => !isHidden(app.$("#reading-view")) && isHidden(app.$("#books-view"));
+  const onBookList = () => !isHidden(app.$("#books-view")) && isHidden(app.$("#reading-view"));
+  // Back/forward and typing a new address arrive as a hashchange event, after the current task.
+  const nextHashChange = () => new Promise((r) => app.window.addEventListener("hashchange", r, { once: true }));
+
+  test("opening a book puts it in the address, and Back returns to the list", async () => {
+    app = await loadApp({ seed: seed() });
+    app.openBook("Dune");
+    assert.equal(hash(), "#/book/b1");
+    assert.ok(onBookPage());
+
+    const changed = nextHashChange();
+    app.window.history.back();
+    await changed;
+    assert.ok(onBookList());
+    assert.equal(app.state.activeBookId, null);
+  });
+
+  test("a link to a book opens it straight away (and so does refreshing)", async () => {
+    app = await loadApp({ seed: seed(), url: "https://book-club.test/#/book/b1" });
+    assert.ok(onBookPage());
+    assert.match(app.$("#active-book-title").textContent, /Dune/);
+    assert.ok(app.commentCard("early thoughts"));
+  });
+
+  test("a link to a book that isn't there shows the list and says so", async () => {
+    app = await loadApp({ seed: seed(), url: "https://book-club.test/#/book/nope" });
+    assert.ok(onBookList());
+    assert.equal(hash(), "#/");
+    assert.match(app.$("#global-msg").textContent, /wasn't found/);
+  });
+
+  test("changing the address switches books", async () => {
+    app = await loadApp({ seed: seed() });
+    app.openBook("Dune");
+    const changed = nextHashChange();
+    app.window.location.hash = "#/book/b4";
+    await changed;
+    assert.match(app.$("#active-book-title").textContent, /Beloved/);
+  });
+
+  test("[ <- Books ] goes to the list and marks the book seen", async () => {
+    app = await loadApp({
+      seed: seed(),
+      storage: { fbc_last_seen: { b1: "2026-11-10T00:00:00.000Z" }, fbc_last_seen_page: { b1: 60 } }
+    });
+    app.openBook("Dune");
+    app.$("#btn-back-books").click();
+    assert.equal(hash(), "#/");
+    assert.ok(onBookList());
+    assert.doesNotMatch(listText("active-book-list"), /NEW/);
+  });
+
+  test("a book link opened while signed out shows that book after signing in", async () => {
+    app = await loadApp({ loggedIn: false, seed: seed(), url: "https://book-club.test/#/book/b1" });
+    assert.ok(!isHidden(app.$("#login-view")));
+    app.$("#login-name").value = "Kyle";
+    app.$("#login-key").value = ACCESS_KEY;
+    app.submit(app.$("#login-form"));
+    await app.settle();
+    assert.ok(onBookPage());
+  });
+
+  test("the add/nominate form has its own address", async () => {
+    app = await loadApp({ seed: seed() });
+    assert.ok(isHidden(app.$("#add-book-form")));
+    app.$("#btn-toggle-add-book").click();
+    assert.equal(hash(), "#/nominate");
+    assert.ok(!isHidden(app.$("#add-book-form")));
+
+    app.$("#btn-cancel-add-book").click();
+    assert.equal(hash(), "#/");
+    assert.ok(isHidden(app.$("#add-book-form")));
+  });
+
+  test("after nominating, the form closes and Back doesn't reopen it", async () => {
+    app = await loadApp({ seed: seed(), url: "https://book-club.test/#/" });
+    app.$("#btn-toggle-add-book").click();
+    app.$("#new-book-title").value = "Middlemarch";
+    app.$("#new-book-author").value = "George Eliot";
+    app.$("#new-book-pages").value = "880";
+    app.submit(app.$("#add-book-form"));
+    await app.settle();
+    assert.equal(hash(), "#/");
+    assert.ok(isHidden(app.$("#add-book-form")));
+    assert.equal(app.window.history.length, 2);
   });
 });
 

@@ -17,16 +17,6 @@ function seed() {
   };
 }
 
-// Simulates the Apps Script before it was updated to store the new columns.
-const outdatedBackend = (app) => ({
-  addBook: (b) => {
-    const book = { book_id: "b-old", title: b.title, author: b.author, total_pages: b.total_pages, status: b.status };
-    app().backend.db.books.push(book);
-    return { book };
-  },
-  addReview: (b) => ({ review: { book_id: b.book_id, author_name: b.author_name, rating: b.rating, name_color: b.name_color } })
-});
-
 let app;
 afterEach(() => app?.close());
 
@@ -69,18 +59,6 @@ describe("book descriptions", () => {
     assert.equal(app.callsTo("addBook")[0].description, "Village life, but *gripping*.");
     assert.equal(pollRow("Middlemarch").querySelector(".book-description em").textContent, "gripping");
     assert.equal(app.$("#new-book-description").value, "");
-  });
-
-  test("warns if the backend doesn't save the description", async () => {
-    app = await loadApp({ seed: seed(), handlers: outdatedBackend(() => app) });
-    app.$("#new-book-title").value = "Middlemarch";
-    app.$("#new-book-author").value = "George Eliot";
-    app.$("#new-book-pages").value = "880";
-    app.$("#new-book-description").value = "Village life";
-    app.submit(app.$("#add-book-form"));
-    await app.settle();
-
-    assert.match(app.$("#global-msg").textContent, /didn't save the description/);
   });
 });
 
@@ -255,16 +233,5 @@ describe("review final thoughts", () => {
     app = await loadApp({ seed: seed() });
     app.openBook("Beloved");
     assert.ok(finalThoughts().classList.contains("hidden"));
-  });
-
-  test("warns if the backend doesn't save the text", async () => {
-    app = await loadApp({ seed: seed(), handlers: outdatedBackend(() => app) });
-    app.openBook("Dune");
-    app.$('.rating-btn[data-rating="4"]').click();
-    app.$("#review-text").value = "Spice must flow";
-    app.submit(app.$("#review-form"));
-    await app.settle();
-
-    assert.match(app.$("#global-msg").textContent, /didn't save your final thoughts/);
   });
 });

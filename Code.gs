@@ -11,7 +11,7 @@ function getAccessKey() {
 }
 
 // Column order for each sheet. The code reads and writes by position, so keep the sheets in this order.
-// Older sheets may be missing the last columns (description, review_text); those read as blank.
+// Rows from before a column was added have it blank.
 const BOOK_COLUMNS = ["book_id", "title", "author", "total_pages", "status", "description"];
 const COMMENT_COLUMNS = [
   "comment_id", "book_id", "timestamp", "author_name", "page_number", "comment_text", "name_color", "parent_id", "reactions"
@@ -21,9 +21,30 @@ const REVIEW_COLUMNS = ["review_id", "book_id", "timestamp", "author_name", "rat
 const PROGRESS_COLUMNS = ["progress_id", "book_id", "timestamp", "author_name", "current_page", "name_color"];
 const VOTE_COLUMNS = ["vote_id", "book_id", "timestamp", "author_name", "name_color"];
 
+const SHEETS = [
+  ["Books", BOOK_COLUMNS], ["Comments", COMMENT_COLUMNS], ["Reviews", REVIEW_COLUMNS],
+  ["Progress", PROGRESS_COLUMNS], ["Votes", VOTE_COLUMNS]
+];
+
 const ALLOWED_COLORS = ["yellow", "red", "blue", "green", "purple", "rainbow"];
 const ALLOWED_STATUSES = ["Active", "Up Next", "Completed"];
 const ALLOWED_REACTIONS = ["plus1", "bang", "lol"];
+
+// Run this from the Apps Script editor (choose setupSheets, then Run) to create the Books,
+// Comments, Reviews, Progress and Votes tabs with their header rows. The rest of the code assumes
+// they exist. Run it again after an update adds columns or tabs: it fills in any blank header cells
+// and leaves everything else alone.
+function setupSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  SHEETS.forEach(function (pair) {
+    const sheet = ss.getSheetByName(pair[0]) || ss.insertSheet(pair[0]);
+    const header = sheet.getLastRow() ? sheet.getDataRange().getValues()[0] : [];
+    pair[1].forEach(function (name, i) {
+      if (!String(header[i] === undefined ? "" : header[i]).trim()) sheet.getRange(1, i + 1).setValue(name);
+    });
+    sheet.setFrozenRows(1);
+  });
+}
 
 function sanitizeColor(raw) {
   const c = String(raw || "").trim().toLowerCase();
@@ -100,9 +121,8 @@ function setCell(sheet, rowNumber, columns, name, value) {
 }
 
 // Every data row as an object, skipping rows with neither an ID nor `contentColumn`.
-// `clean` turns the row's text into the values the site expects. A missing sheet reads as empty.
+// `clean` turns the row's text into the values the site expects.
 function readRows(sheet, columns, contentColumn, clean) {
-  if (!sheet) return [];
   const rows = sheet.getDataRange().getValues();
   const out = [];
   for (let i = 1; i < rows.length; i++) {
@@ -230,9 +250,6 @@ const WRITE_ACTIONS = {
 
   toggleVote: function (ss, payload) {
     const sheet = ss.getSheetByName("Votes");
-    if (!sheet) {
-      return { ok: false, error: "Votes sheet not found. Please add a 'Votes' tab." };
-    }
     const book_id = String(payload.book_id || "");
     const author_name = String(payload.author_name || "").trim();
     if (!book_id || !author_name) {
@@ -349,9 +366,6 @@ const WRITE_ACTIONS = {
   // Saving a second review for the same book replaces the first.
   addReview: function (ss, payload) {
     const sheet = ss.getSheetByName("Reviews");
-    if (!sheet) {
-      return { ok: false, error: "Reviews sheet not found. Please add a 'Reviews' tab." };
-    }
     const book_id = String(payload.book_id || "");
     const author_name = String(payload.author_name || "").trim();
     const rating = Number(payload.rating);
@@ -374,9 +388,6 @@ const WRITE_ACTIONS = {
 
   setProgress: function (ss, payload) {
     const sheet = ss.getSheetByName("Progress");
-    if (!sheet) {
-      return { ok: false, error: "Progress sheet not found. Please add a 'Progress' tab." };
-    }
     const book_id = String(payload.book_id || "");
     const author_name = String(payload.author_name || "").trim();
     const page = Number(payload.current_page);
