@@ -1,0 +1,4 @@
+# clasp pushes only the backend. Everything else in this folder is the website and its tests.
+**/**
+!Code.gs
+!appsscript.json

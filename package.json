@@ -1,11 +1,15 @@
 {
   "name": "book-club",
   "private": true,
-  "description": "Spoiler-free family book club. Static site; package.json is only for tests.",
+  "description": "Spoiler-free family book club. Static site; package.json is only for tests and deploying the backend.",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "deploy:test": "node scripts/backend.js deploy test",
+    "deploy:prod": "node scripts/backend.js deploy prod",
+    "backend": "node scripts/backend.js"
   },
   "devDependencies": {
+    "@google/clasp": "^3.4.1",
     "jsdom": "^31.0.1"
   }
 }
