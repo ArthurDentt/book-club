@@ -16,11 +16,16 @@ function createSheet(rows) {
     while (rows.length <= rowIdx) rows.push([]);
     while (rows[rowIdx].length <= colIdx) rows[rowIdx].push("");
   };
-  return {
+  const sheet = {
     rows,
+    frozenRows: 0,
     getDataRange: () => ({ getValues: () => rows.map((r) => pad(r)) }),
+    getLastRow: () => rows.length,
     appendRow: (values) => rows.push([...values]),
     deleteRow: (n) => rows.splice(n - 1, 1),
+    setFrozenRows: (n) => {
+      sheet.frozenRows = n;
+    },
     getRange: (row, col) => ({
       setValue: (v) => {
         ensure(row - 1, col - 1);
@@ -35,6 +40,7 @@ function createSheet(rows) {
         )
     })
   };
+  return sheet;
 }
 
 /**
@@ -68,7 +74,12 @@ function loadBackend({ sheets, properties = {}, pages = {} }) {
   }
 
   const context = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: (n) => sheetObjs[n] || null }) },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ({
+        getSheetByName: (n) => sheetObjs[n] || null,
+        insertSheet: (n) => (sheetObjs[n] = createSheet([]))
+      })
+    },
     ContentService: {
       MimeType: { JSON: "json", TEXT: "text" },
       createTextOutput: (content) => ({ setMimeType: () => ({ content }) })
@@ -84,6 +95,8 @@ function loadBackend({ sheets, properties = {}, pages = {} }) {
   return {
     sheets: sheetObjs,
     fetched, // every URL UrlFetchApp was asked for, in order
+    // Top-level functions from Code.gs, e.g. setupSheets, for calling them directly.
+    fn: context,
     post(payload) {
       const out = context.doPost({ postData: { contents: JSON.stringify(payload) } });
       return JSON.parse(out.content);

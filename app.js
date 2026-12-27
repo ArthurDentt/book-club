@@ -1407,10 +1407,6 @@ el.addBookForm.addEventListener("submit", (e) => {
       el.addBookForm.reset();
       el.addBookForm.classList.add("hidden");
       renderBooks();
-      if (description && !hasText(res.book.description)) {
-        showMessage(`Added "${title}", but the server didn't save the description (the backend needs a description column; see README).`, true);
-        return;
-      }
       showMessage(
         state.newBookStatus === "Up Next"
           ? `Nominated "${title}" for the Up Next poll.`
@@ -1523,10 +1519,6 @@ el.reviewForm.addEventListener("submit", (e) => {
       }
 
       renderReadingView();
-      if (review_text && !hasText(res.review.review_text)) {
-        showMessage("Rating saved, but the server didn't save your final thoughts (the backend needs a review_text column; see README).", true);
-        return;
-      }
       showMessage(`Review (${formatStars(rating)}) saved!`);
     } catch (err) {
       showMessage(err.message, true);

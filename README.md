@@ -100,6 +100,11 @@ Until then, the site says "The backend isn't allowed to make web requests yet".
 Each sheet's first row is a header; the code reads columns by position, so keep this order.
 Newer columns can be blank on older rows.
 
+The code assumes every tab exists. To create them, open the Apps Script editor
+(`npm run backend -- open-script <test|prod>`), pick `setupSheets` in the function menu, and press
+**Run**. It adds any missing tabs and fills in blank header cells, and leaves everything else alone,
+so run it again whenever an update adds a column or tab.
+
 | Sheet    | Columns |
 | -------- | ------- |
 | Books    | `book_id`, `title`, `author`, `total_pages`, `status`, `description` |

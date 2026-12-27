@@ -1,5 +1,7 @@
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { loadBackend } = require("./fake-google");
 
 const KEY = "family-pw";
@@ -172,15 +174,6 @@ describe("fetchData", () => {
     assert.deepEqual(res.reviews.map((r) => r.rating), [5, 5, 0]);
     assert.equal(res.progress[0].current_page, 0);
   });
-
-  test("Reviews, Progress and Votes tabs are optional", () => {
-    const s = sheets();
-    delete s.Reviews;
-    delete s.Progress;
-    delete s.Votes;
-    const res = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } }).post({ action: "fetchData", key: KEY });
-    assert.deepEqual([res.reviews, res.progress, res.votes], [[], [], []]);
-  });
 });
 
 describe("books", () => {
@@ -216,12 +209,8 @@ describe("votes", () => {
     assert.deepEqual(b.sheets.Votes.rows.map((r) => r[0]), ["vote_id", added.vote.vote_id]);
   });
 
-  test("toggleVote errors", () => {
+  test("toggleVote needs a book and a name", () => {
     assert.deepEqual(post(seeded(), "toggleVote", { book_id: "b3" }), { ok: false, error: "Missing book ID or author name." });
-    const s = sheets();
-    delete s.Votes;
-    const res = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } }).post({ action: "toggleVote", key: KEY, book_id: "b3", author_name: "Sam" });
-    assert.deepEqual(res, { ok: false, error: "Votes sheet not found. Please add a 'Votes' tab." });
   });
 });
 
@@ -293,12 +282,8 @@ describe("comments", () => {
 });
 
 describe("reviews and progress", () => {
-  test("addReview validates the rating and needs the Reviews tab", () => {
+  test("addReview validates the rating", () => {
     assert.deepEqual(post(seeded(), "addReview", { book_id: "b1", author_name: "Sam", rating: 6 }), { ok: false, error: "Invalid review data (rating must be 0 to 5)." });
-    const s = sheets();
-    delete s.Reviews;
-    const res = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } }).post({ action: "addReview", key: KEY, book_id: "b1", author_name: "Sam", rating: 3 });
-    assert.deepEqual(res, { ok: false, error: "Reviews sheet not found. Please add a 'Reviews' tab." });
   });
 
   test("addReview returns the whole saved review", () => {
@@ -326,12 +311,46 @@ describe("reviews and progress", () => {
     assert.equal(b.sheets.Progress.rows.length, 3);
   });
 
-  test("setProgress errors", () => {
+  test("setProgress rejects a negative page", () => {
     assert.deepEqual(post(seeded(), "setProgress", { book_id: "b1", author_name: "Sam", current_page: -1 }), { ok: false, error: "Invalid progress data." });
+  });
+});
+
+describe("setupSheets", () => {
+  const HEADERS = {
+    Books: ["book_id", "title", "author", "total_pages", "status", "description"],
+    Comments: ["comment_id", "book_id", "timestamp", "author_name", "page_number", "comment_text", "name_color", "parent_id", "reactions"],
+    Reviews: ["review_id", "book_id", "timestamp", "author_name", "rating", "name_color", "review_text"],
+    Progress: ["progress_id", "book_id", "timestamp", "author_name", "current_page", "name_color"],
+    Votes: ["vote_id", "book_id", "timestamp", "author_name", "name_color"]
+  };
+
+  test("creates every tab with its header row, matching the README's columns", () => {
+    const b = loadBackend({ sheets: {} });
+    b.fn.setupSheets();
+    for (const [name, header] of Object.entries(HEADERS)) {
+      assert.deepEqual(b.sheets[name].rows, [header], name);
+      assert.equal(b.sheets[name].frozenRows, 1, name);
+    }
+    const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+    for (const [name, header] of Object.entries(HEADERS)) {
+      assert.ok(readme.includes(`| ${name.padEnd(8)} | ${header.map((c) => `\`${c}\``).join(", ")} |`), name);
+    }
+  });
+
+  test("running it again adds headers for new columns and tabs without touching anything else", () => {
     const s = sheets();
-    delete s.Progress;
-    const res = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } }).post({ action: "setProgress", key: KEY, book_id: "b1", author_name: "Sam", current_page: 3 });
-    assert.deepEqual(res, { ok: false, error: "Progress sheet not found. Please add a 'Progress' tab." });
+    delete s.Votes;
+    s.Comments[0][5] = "Comment (my label)";
+    s.Comments.push(["c1", "b1", "", "Alex", 3, "Hi"]);
+    const b = loadBackend({ sheets: s });
+    b.fn.setupSheets();
+    assert.deepEqual(b.sheets.Books.rows[0], HEADERS.Books);
+    assert.deepEqual(b.sheets.Books.rows[1], ["b1", "Dune", "Frank Herbert", 400, "Active"]);
+    assert.deepEqual(b.sheets.Reviews.rows[0], HEADERS.Reviews);
+    assert.deepEqual(b.sheets.Comments.rows[0], [...HEADERS.Comments.slice(0, 5), "Comment (my label)", ...HEADERS.Comments.slice(6)]);
+    assert.deepEqual(b.sheets.Comments.rows[1], ["c1", "b1", "", "Alex", 3, "Hi"]);
+    assert.deepEqual(b.sheets.Votes.rows, [HEADERS.Votes]);
   });
 });
 
