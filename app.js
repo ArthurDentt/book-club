@@ -538,7 +538,7 @@ function createStandardBookRow(book) {
   `;
 
   li.querySelector(".book-title-btn").addEventListener("click", () => {
-    openBook(book.book_id);
+    navigate(bookHref(book.book_id));
   });
 
   const toggleStatusBtn = li.querySelector(".btn-toggle-status");
@@ -623,7 +623,7 @@ function renderBooks() {
       `;
 
       li.querySelector(".book-title-btn").addEventListener("click", () => {
-        openBook(book.book_id);
+        navigate(bookHref(book.book_id));
       });
 
       const voteBtn = li.querySelector(".vote-btn");
@@ -709,11 +709,54 @@ function openBook(bookId) {
   renderReadingView();
 }
 
-function goBackToBooks() {
-  if (state.activeBookId) {
+// --- Routing ---
+// The page address says what to show (#/, #/book/<id>, #/nominate), so the phone's back button
+// works, a book link can be shared, and refreshing stays on the same page.
+function currentRoute() {
+  const [page, rawId] = location.hash.replace(/^#\/?/, "").split("/");
+  const id = rawId ? decodeURIComponent(rawId) : null;
+  if (page === "book" && id) return { view: "reading", id };
+  if (page === "nominate") return { view: "nominate", id: null };
+  return { view: "books", id: null };
+}
+
+function bookHref(bookId) {
+  return `#/book/${encodeURIComponent(bookId)}`;
+}
+
+// Changes the address and draws the new page right away. (Setting location.hash would go
+// through the hashchange listener instead, but only after the current click handler finishes.)
+function navigate(href) {
+  if (location.hash !== href) history.pushState(null, "", href);
+  enterRoute();
+}
+
+// Like navigate(), but replaces the current history entry, so Back skips the page being left.
+function redirect(href) {
+  history.replaceState(null, "", href);
+  enterRoute();
+}
+
+// Runs when arriving at a page. Leaving a book marks it seen, so its "NEW" badges clear.
+function enterRoute() {
+  const route = currentRoute();
+  if (state.activeBookId && state.activeBookId !== route.id) {
     markBookSeen(state.activeBookId);
   }
+
+  if (route.view === "reading") {
+    if (!state.books.some((b) => String(b.book_id) === route.id)) {
+      state.activeBookId = null;
+      redirect("#/");
+      showMessage("That book wasn't found. It may have been removed from the sheet.", true);
+      return;
+    }
+    openBook(route.id);
+    return;
+  }
+
   state.activeBookId = null;
+  el.addBookForm.classList.toggle("hidden", route.view !== "nominate");
   renderBooks();
   showView("books");
 }
@@ -1114,7 +1157,7 @@ function createCommentCardElement(c, isReply, rootId) {
 function renderReadingView() {
   const book = state.books.find((b) => String(b.book_id) === String(state.activeBookId));
   if (!book) {
-    showView("books");
+    enterRoute();
     return;
   }
 
@@ -1284,7 +1327,7 @@ el.loginForm.addEventListener("submit", async (e) => {
     await loadAllData();
     localStorage.setItem(STORAGE_NAME, name);
     localStorage.setItem(STORAGE_KEY, key);
-    showView("books");
+    enterRoute();
   } catch (err) {
     state.key = "";
     showMessage(err.message, true);
@@ -1300,8 +1343,12 @@ document.getElementById("btn-logout").addEventListener("click", () => {
   showView("login");
 });
 
-document.getElementById("btn-nav-books").addEventListener("click", goBackToBooks);
-document.getElementById("btn-back-books").addEventListener("click", goBackToBooks);
+document.getElementById("btn-nav-books").addEventListener("click", () => navigate("#/"));
+document.getElementById("btn-back-books").addEventListener("click", () => navigate("#/"));
+
+window.addEventListener("hashchange", () => {
+  if (state.key) enterRoute();
+});
 
 document.getElementById("btn-refresh-books").addEventListener("click", async () => {
   try {
@@ -1324,12 +1371,10 @@ document.getElementById("btn-refresh-comments").addEventListener("click", async 
 
 // Add / Nominate Book Toggle & Submit
 document.getElementById("btn-toggle-add-book").addEventListener("click", () => {
-  el.addBookForm.classList.toggle("hidden");
+  navigate(currentRoute().view === "nominate" ? "#/" : "#/nominate");
 });
 
-document.getElementById("btn-cancel-add-book").addEventListener("click", () => {
-  el.addBookForm.classList.add("hidden");
-});
+document.getElementById("btn-cancel-add-book").addEventListener("click", () => navigate("#/"));
 
 // Fill in the form from a link (Amazon, Goodreads, ...). The backend looks the book up;
 // nothing is saved until the person checks the form and presses Nominate / Save.
@@ -1405,8 +1450,7 @@ el.addBookForm.addEventListener("submit", (e) => {
       });
       state.books.push(normalizeBook(res.book));
       el.addBookForm.reset();
-      el.addBookForm.classList.add("hidden");
-      renderBooks();
+      redirect("#/");
       showMessage(
         state.newBookStatus === "Up Next"
           ? `Nominated "${title}" for the Up Next poll.`
@@ -1538,7 +1582,7 @@ el.reviewForm.addEventListener("submit", (e) => {
   if (state.key) {
     try {
       await loadAllData();
-      showView("books");
+      enterRoute();
     } catch (err) {
       showView("login");
       showMessage(err.message, true);
