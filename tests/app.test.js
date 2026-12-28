@@ -13,15 +13,20 @@ function seed() {
       { book_id: "b4", title: "Beloved", author: "Toni Morrison", total_pages: 320, status: "Up Next" }
     ],
     comments: [
-      { comment_id: "c1", book_id: "b1", author_name: "Alex", page_number: 50, comment_text: "early thoughts", timestamp: OLD, parent_id: "", name_color: "red" },
-      { comment_id: "c2", book_id: "b1", author_name: "Alex", page_number: 200, comment_text: "big twist", timestamp: OLD, parent_id: "", name_color: "red" },
-      { comment_id: "c3", book_id: "b1", author_name: "Kyle", page_number: 40, comment_text: "my own note", timestamp: "2026-11-25T00:00:00.000Z", parent_id: "", name_color: "yellow" },
-      { comment_id: "c4", book_id: "b1", author_name: "Sam", page_number: 20, comment_text: "fresh comment", timestamp: "2026-11-20T00:00:00.000Z", parent_id: "", name_color: "blue" }
+      { comment_id: "c1", book_id: "b1", author_name: "Alex", page_number: 50, comment_text: "early thoughts", timestamp: OLD, parent_id: "" },
+      { comment_id: "c2", book_id: "b1", author_name: "Alex", page_number: 200, comment_text: "big twist", timestamp: OLD, parent_id: "" },
+      { comment_id: "c3", book_id: "b1", author_name: "Kyle", page_number: 40, comment_text: "my own note", timestamp: "2026-11-25T00:00:00.000Z", parent_id: "" },
+      { comment_id: "c4", book_id: "b1", author_name: "Sam", page_number: 20, comment_text: "fresh comment", timestamp: "2026-11-20T00:00:00.000Z", parent_id: "" }
     ],
-    progress: [{ book_id: "b1", author_name: "Kyle", current_page: 100, name_color: "yellow" }],
+    progress: [{ book_id: "b1", author_name: "Kyle", current_page: 100 }],
     votes: [
-      { book_id: "b4", author_name: "Alex", name_color: "red" },
-      { book_id: "b4", author_name: "Sam", name_color: "blue" }
+      { book_id: "b4", author_name: "Alex" },
+      { book_id: "b4", author_name: "Sam" }
+    ],
+    people: [
+      { author_name: "Alex", name_color: "red" },
+      { author_name: "Kyle", name_color: "yellow" },
+      { author_name: "Sam", name_color: "blue" }
     ]
   };
 }
@@ -487,5 +492,69 @@ describe("reviews", () => {
 
     assert.equal(app.callsTo("addReview").length, 0);
     assert.match(app.$("#global-msg").textContent, /select a star rating/);
+  });
+});
+
+describe("name colors", () => {
+  const authorClass = (text) => app.commentCard(text).querySelector(".comment-author").className;
+
+  test("each person's color comes from the People list, by name", async () => {
+    const s = seed();
+    s.comments[0].author_name = " alex ";
+    app = await loadApp({ seed: s });
+    app.openBook("Dune");
+    assert.match(authorClass("early thoughts"), /name-red/);
+    assert.match(authorClass("fresh comment"), /name-blue/);
+  });
+
+  test("someone with no color shows in plain white", async () => {
+    const s = seed();
+    s.people = s.people.filter((p) => p.author_name !== "Sam");
+    app = await loadApp({ seed: s });
+    assert.match(app.$("#up-next-list").innerHTML, /<span class="glow-white">Sam<\/span>/);
+  });
+
+  test("changing your color changes it on your old posts too, and saves it", async () => {
+    app = await loadApp({ seed: seed() });
+    app.openBook("Dune");
+    app.$("#btn-name-color").click();
+    assert.match(authorClass("my own note"), /name-red/);
+    assert.match(app.$("#nav-user-text").className, /name-red/);
+    await app.settle();
+
+    assert.deepEqual(app.callsTo("setNameColor").map((c) => [c.author_name, c.name_color]), [["Kyle", "red"]]);
+    assert.equal(app.backend.db.people.find((p) => p.author_name === "Kyle").name_color, "red");
+  });
+
+  test("clicking through colors quickly saves the last one, one request at a time", async () => {
+    app = await loadApp({ seed: seed(), latency: 20 });
+    for (let i = 0; i < 3; i++) app.$("#btn-name-color").click();
+    await app.settle();
+
+    assert.equal(app.state.nameColor, "green");
+    assert.deepEqual(app.callsTo("setNameColor").map((c) => c.name_color), ["red", "green"]);
+    assert.equal(app.backend.db.people.find((p) => p.author_name === "Kyle").name_color, "green");
+  });
+
+  test("the server's color wins over this browser's", async () => {
+    app = await loadApp({ seed: seed(), storage: { fbc_name_color: "purple" } });
+    assert.equal(app.state.nameColor, "yellow");
+    assert.equal(app.window.localStorage.getItem("fbc_name_color"), "yellow");
+    assert.equal(app.callsTo("setNameColor").length, 0);
+  });
+
+  test("someone new gets this browser's color saved for them", async () => {
+    app = await loadApp({ seed: seed(), userName: "Robin", storage: { fbc_name_color: "purple" } });
+    assert.deepEqual(app.callsTo("setNameColor").map((c) => [c.author_name, c.name_color]), [["Robin", "purple"]]);
+    assert.deepEqual(app.backend.db.people.at(-1), { author_name: "Robin", name_color: "purple" });
+  });
+
+  test("posts don't send a color", async () => {
+    app = await loadApp({ seed: seed() });
+    app.openBook("Dune");
+    app.$("#comment-text").value = "hello";
+    app.submit(app.$("#comment-form"));
+    await app.settle();
+    assert.equal(app.callsTo("addComment")[0].name_color, undefined);
   });
 });

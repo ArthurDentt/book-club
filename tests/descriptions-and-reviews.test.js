@@ -10,10 +10,14 @@ function seed() {
       { book_id: "b3", title: "Beloved", author: "Toni Morrison", total_pages: 320, status: "Up Next" }
     ],
     reviews: [
-      { book_id: "b1", author_name: "Alex", rating: 5, review_text: "The ending was wild", name_color: "red" },
-      { book_id: "b1", author_name: "Sam", rating: 3, review_text: "", name_color: "blue" }
+      { book_id: "b1", author_name: "Alex", rating: 5, review_text: "The ending was wild" },
+      { book_id: "b1", author_name: "Sam", rating: 3, review_text: "" }
     ],
-    progress: [{ book_id: "b1", author_name: "Kyle", current_page: 100 }]
+    progress: [{ book_id: "b1", author_name: "Kyle", current_page: 100 }],
+    people: [
+      { author_name: "Alex", name_color: "red" },
+      { author_name: "Sam", name_color: "blue" }
+    ]
   };
 }
 

@@ -25,6 +25,7 @@ function createFakeBackend(seed = {}) {
     reviews: [],
     progress: [],
     votes: [],
+    people: [],
     ...structuredClone(seed)
   };
   let nextId = 1;
@@ -57,7 +58,6 @@ function createFakeBackend(seed = {}) {
         author_name: b.author_name,
         page_number: b.page_number,
         comment_text: b.comment_text,
-        name_color: b.name_color,
         parent_id: b.parent_id || "",
         timestamp: new Date().toISOString(),
         reactions: { plus1: [], bang: [], lol: [] }
@@ -94,23 +94,33 @@ function createFakeBackend(seed = {}) {
         db.votes = db.votes.filter((v) => v !== existing);
         return { voted: false };
       }
-      const vote = { book_id: b.book_id, author_name: b.author_name, name_color: b.name_color };
+      const vote = { book_id: b.book_id, author_name: b.author_name };
       db.votes.push(vote);
       return { voted: true, vote };
     },
 
     setProgress: (b) => {
       db.progress = db.progress.filter((p) => !(p.book_id === b.book_id && sameName(p.author_name, b.author_name)));
-      const progress = { book_id: b.book_id, author_name: b.author_name, current_page: b.current_page, name_color: b.name_color };
+      const progress = { book_id: b.book_id, author_name: b.author_name, current_page: b.current_page };
       db.progress.push(progress);
       return { progress };
     },
 
     addReview: (b) => {
       db.reviews = db.reviews.filter((r) => !(r.book_id === b.book_id && sameName(r.author_name, b.author_name)));
-      const review = { book_id: b.book_id, author_name: b.author_name, rating: b.rating, review_text: b.review_text, name_color: b.name_color };
+      const review = { book_id: b.book_id, author_name: b.author_name, rating: b.rating, review_text: b.review_text };
       db.reviews.push(review);
       return { review };
+    },
+
+    setNameColor: (b) => {
+      const person = db.people.find((p) => sameName(p.author_name, b.author_name));
+      if (person) {
+        person.name_color = b.name_color;
+        return { person: structuredClone(person) };
+      }
+      db.people.push({ author_name: b.author_name, name_color: b.name_color });
+      return { person: { author_name: b.author_name, name_color: b.name_color } };
     }
   };
 

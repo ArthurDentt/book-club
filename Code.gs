@@ -12,6 +12,9 @@ function getAccessKey() {
 
 // Column order for each sheet. The code reads and writes by position, so keep the sheets in this order.
 // Rows from before a column was added have it blank.
+// The name_color columns in Comments, Reviews, Progress and Votes are no longer used: each person's
+// color is stored once, in People. They stay so the columns after them don't move. New rows leave them
+// blank, and only migratePeople reads them.
 const BOOK_COLUMNS = ["book_id", "title", "author", "total_pages", "status", "description"];
 const COMMENT_COLUMNS = ["comment_id", "book_id", "timestamp", "author_name", "page_number", "comment_text", "name_color", "parent_id"];
 // Reviews, Progress and Votes have at most one row per person per book.
@@ -20,10 +23,13 @@ const PROGRESS_COLUMNS = ["progress_id", "book_id", "timestamp", "author_name", 
 const VOTE_COLUMNS = ["vote_id", "book_id", "timestamp", "author_name", "name_color"];
 // One row per comment, person and reaction type.
 const REACTION_COLUMNS = ["reaction_id", "comment_id", "timestamp", "author_name", "reaction_type"];
+// One row per person.
+const PEOPLE_COLUMNS = ["author_name", "name_color"];
 
 const SHEETS = [
   ["Books", BOOK_COLUMNS], ["Comments", COMMENT_COLUMNS], ["Reviews", REVIEW_COLUMNS],
-  ["Progress", PROGRESS_COLUMNS], ["Votes", VOTE_COLUMNS], ["Reactions", REACTION_COLUMNS]
+  ["Progress", PROGRESS_COLUMNS], ["Votes", VOTE_COLUMNS], ["Reactions", REACTION_COLUMNS],
+  ["People", PEOPLE_COLUMNS]
 ];
 
 const ALLOWED_COLORS = ["yellow", "red", "blue", "green", "purple", "rainbow"];
@@ -31,7 +37,7 @@ const ALLOWED_STATUSES = ["Active", "Up Next", "Completed"];
 const ALLOWED_REACTIONS = ["plus1", "bang", "lol"];
 
 // Run this from the Apps Script editor (choose setupSheets, then Run) to create the Books,
-// Comments, Reviews, Progress, Votes and Reactions tabs with their header rows. The rest of the code
+// Comments, Reviews, Progress, Votes, Reactions and People tabs with their header rows. The rest of the code
 // assumes they exist. Run it again after an update adds columns or tabs: it fills in any blank header
 // cells and leaves everything else alone.
 function setupSheets() {
@@ -93,8 +99,9 @@ function rowToObject(row, columns) {
   return obj;
 }
 
+// Columns `obj` doesn't have (like the unused name_color ones) are left blank.
 function objectToRow(obj, columns) {
-  return columns.map(function (name) { return obj[name]; });
+  return columns.map(function (name) { return obj[name] === undefined ? "" : obj[name]; });
 }
 
 // Values are written the way typed ones are, like appendRow (not forced to plain text).
@@ -171,7 +178,7 @@ function cleanBook(book) {
 
 function cleanComment(comment) {
   comment.page_number = Number(comment.page_number) || 0;
-  comment.name_color = storedColor(comment.name_color);
+  delete comment.name_color;
   comment.parent_id = comment.parent_id.trim();
   return comment;
 }
@@ -203,20 +210,26 @@ function commentReactions(ss, comment_id) {
 function cleanReview(review) {
   const rating = Number(review.rating);
   review.rating = isNaN(rating) ? 0 : Math.max(0, Math.min(5, Math.round(rating)));
-  review.name_color = storedColor(review.name_color);
+  delete review.name_color;
   return review;
 }
 
 function cleanProgress(entry) {
   const page = Number(entry.current_page);
   entry.current_page = isNaN(page) ? 0 : Math.max(0, Math.round(page));
-  entry.name_color = storedColor(entry.name_color);
+  delete entry.name_color;
   return entry;
 }
 
 function cleanVote(vote) {
-  vote.name_color = storedColor(vote.name_color);
+  delete vote.name_color;
   return vote;
+}
+
+function cleanPerson(person) {
+  person.author_name = person.author_name.trim();
+  person.name_color = storedColor(person.name_color);
+  return person;
 }
 
 // --- Actions ---
@@ -235,7 +248,8 @@ const READ_ACTIONS = {
       comments: comments,
       reviews: readRows(ss.getSheetByName("Reviews"), REVIEW_COLUMNS, "author_name", cleanReview),
       progress: readRows(ss.getSheetByName("Progress"), PROGRESS_COLUMNS, "author_name", cleanProgress),
-      votes: readRows(ss.getSheetByName("Votes"), VOTE_COLUMNS, "author_name", cleanVote)
+      votes: readRows(ss.getSheetByName("Votes"), VOTE_COLUMNS, "author_name", cleanVote),
+      people: readRows(ss.getSheetByName("People"), PEOPLE_COLUMNS, "author_name", cleanPerson)
     };
   },
 
@@ -284,8 +298,7 @@ const WRITE_ACTIONS = {
       vote_id: newId(),
       book_id: book_id,
       timestamp: new Date().toISOString(),
-      author_name: author_name,
-      name_color: sanitizeColor(payload.name_color)
+      author_name: author_name
     };
     const removed = toggleRow(ss.getSheetByName("Votes"), VOTE_COLUMNS, function (row) {
       return row.book_id === book_id && sameName(row.author_name, author_name);
@@ -304,7 +317,6 @@ const WRITE_ACTIONS = {
       author_name: String(payload.author_name || "").trim(),
       page_number: Number(payload.page_number) || 1,
       comment_text: String(payload.comment_text || "").trim(),
-      name_color: sanitizeColor(payload.name_color),
       parent_id: String(payload.parent_id || "").trim()
     };
     if (!comment.book_id || !comment.author_name || !comment.comment_text) {
@@ -413,7 +425,6 @@ const WRITE_ACTIONS = {
       timestamp: new Date().toISOString(),
       author_name: author_name,
       rating: Math.round(rating),
-      name_color: sanitizeColor(payload.name_color),
       review_text: String(payload.review_text || "").trim()
     };
     const updated = saveOnePerPerson(sheet, REVIEW_COLUMNS, review);
@@ -434,11 +445,27 @@ const WRITE_ACTIONS = {
       book_id: book_id,
       timestamp: new Date().toISOString(),
       author_name: author_name,
-      current_page: Math.round(page),
-      name_color: sanitizeColor(payload.name_color)
+      current_page: Math.round(page)
     };
     saveOnePerPerson(sheet, PROGRESS_COLUMNS, entry);
     return { ok: true, progress: entry };
+  },
+
+  // Your color shows on everything you've posted, so changing it changes them all.
+  setNameColor: function (ss, payload) {
+    const sheet = ss.getSheetByName("People");
+    const author_name = String(payload.author_name || "").trim();
+    if (!author_name) return { ok: false, error: "Missing author name." };
+
+    const name_color = sanitizeColor(payload.name_color);
+    const found = findRow(sheet, PEOPLE_COLUMNS, function (row) { return sameName(row.author_name, author_name); });
+    if (found) {
+      setCell(sheet, found.rowNumber, PEOPLE_COLUMNS, "name_color", name_color);
+      return { ok: true, person: { author_name: found.row.author_name.trim(), name_color: name_color } };
+    }
+    const person = { author_name: author_name, name_color: name_color };
+    sheet.appendRow(objectToRow(person, PEOPLE_COLUMNS));
+    return { ok: true, person: person };
   }
 };
 
@@ -486,6 +513,39 @@ function migrateReactions() {
   }
   Logger.log("Added " + added.length + " reactions to the Reactions tab and emptied the old reactions " +
     "column in Comments. Delete that column once the site shows the right reactions.");
+}
+
+// One-time move (2026-12): each person's name color used to be copied onto every comment, review,
+// progress and vote row. Run this from the Apps Script editor (like setupSheets) to give everyone who
+// has posted a row in the People tab, with the color of their newest row. It only adds people who
+// aren't there yet, so it's safe to run again. The old name_color columns are left as they are.
+function migratePeople() {
+  setupSheets();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const newest = {}; // lowercased name -> { author_name, name_color, time }
+  [["Comments", COMMENT_COLUMNS], ["Reviews", REVIEW_COLUMNS], ["Progress", PROGRESS_COLUMNS], ["Votes", VOTE_COLUMNS]].forEach(function (pair) {
+    const rows = ss.getSheetByName(pair[0]).getDataRange().getValues();
+    for (let i = 1; i < rows.length; i++) {
+      const row = rowToObject(rows[i], pair[1]);
+      const author_name = row.author_name.trim();
+      const name_color = storedColor(row.name_color);
+      if (!author_name || !name_color) continue;
+      // Rows without a readable timestamp count as oldest. Among equal times, the lower row wins.
+      const time = new Date(row.timestamp).getTime() || 0;
+      const key = author_name.toLowerCase();
+      if (!newest[key] || time >= newest[key].time) newest[key] = { author_name: author_name, name_color: name_color, time: time };
+    }
+  });
+
+  const sheet = ss.getSheetByName("People");
+  const existing = readRows(sheet, PEOPLE_COLUMNS, "author_name", cleanPerson);
+  const added = Object.keys(newest)
+    .filter(function (key) { return !existing.some(function (p) { return sameName(p.author_name, key); }); })
+    .map(function (key) { return objectToRow(newest[key], PEOPLE_COLUMNS); });
+  if (added.length) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, added.length, PEOPLE_COLUMNS.length).setValues(added);
+  }
+  Logger.log("Added " + added.length + " people to the People tab.");
 }
 
 function parseOldReactions(raw) {
