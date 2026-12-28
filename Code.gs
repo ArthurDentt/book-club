@@ -183,6 +183,18 @@ function cleanComment(comment) {
   return comment;
 }
 
+// A deleted comment that still has replies stays as a placeholder with no name or text, so its
+// thread still makes sense. Comments can't be posted or saved with empty text, so that marks it.
+function isDeletedComment(comment) {
+  return !String(comment.comment_text || "").trim();
+}
+
+function hasReplies(sheet, comment_id) {
+  return readRows(sheet, COMMENT_COLUMNS, "comment_text", cleanComment).some(function (c) {
+    return c.parent_id === comment_id;
+  });
+}
+
 function cleanReaction(reaction) {
   reaction.comment_id = reaction.comment_id.trim();
   reaction.author_name = reaction.author_name.trim();
@@ -334,9 +346,9 @@ const WRITE_ACTIONS = {
     if (!comment_id || !author_name || ALLOWED_REACTIONS.indexOf(reaction_type) === -1) {
       return { ok: false, error: "Invalid reaction payload." };
     }
-    if (!findRowById(ss.getSheetByName("Comments"), COMMENT_COLUMNS, comment_id)) {
-      return { ok: false, error: "Comment not found." };
-    }
+    const found = findRowById(ss.getSheetByName("Comments"), COMMENT_COLUMNS, comment_id);
+    if (!found) return { ok: false, error: "Comment not found." };
+    if (isDeletedComment(found.row)) return { ok: false, error: "That comment was deleted." };
 
     const reaction = {
       reaction_id: newId(),
@@ -377,7 +389,9 @@ const WRITE_ACTIONS = {
     return { ok: true, comment: comment };
   },
 
-  // Replies to a deleted comment become top-level comments. Its reactions are deleted too.
+  // A comment with replies becomes a placeholder (see isDeletedComment). One without is removed,
+  // and so is a placeholder it was the last reply to. Either way its reactions are deleted.
+  // Returns the IDs of the removed rows, and the placeholder if there is one.
   deleteComment: function (ss, payload) {
     const sheet = ss.getSheetByName("Comments");
     const comment_id = String(payload.comment_id || "");
@@ -392,13 +406,6 @@ const WRITE_ACTIONS = {
       return { ok: false, error: "You can only delete your own comments." };
     }
 
-    sheet.deleteRow(found.rowNumber);
-    const rows = sheet.getDataRange().getValues();
-    for (let i = 1; i < rows.length; i++) {
-      if (rowToObject(rows[i], COMMENT_COLUMNS).parent_id.trim() === comment_id) {
-        setCell(sheet, i + 1, COMMENT_COLUMNS, "parent_id", "");
-      }
-    }
     const reactionSheet = ss.getSheetByName("Reactions");
     const reactionRows = reactionSheet.getDataRange().getValues();
     for (let i = reactionRows.length - 1; i >= 1; i--) {
@@ -406,7 +413,26 @@ const WRITE_ACTIONS = {
         reactionSheet.deleteRow(i + 1);
       }
     }
-    return { ok: true, comment_id: comment_id };
+
+    if (hasReplies(sheet, comment_id)) {
+      setCell(sheet, found.rowNumber, COMMENT_COLUMNS, "author_name", "");
+      setCell(sheet, found.rowNumber, COMMENT_COLUMNS, "comment_text", "");
+      const placeholder = cleanComment(found.row);
+      placeholder.author_name = "";
+      placeholder.comment_text = "";
+      placeholder.reactions = emptyReactions();
+      return { ok: true, comment_id: comment_id, removed: [], placeholder: placeholder };
+    }
+
+    sheet.deleteRow(found.rowNumber);
+    const removed = [comment_id];
+    const parent_id = found.row.parent_id.trim();
+    const parent = parent_id ? findRowById(sheet, COMMENT_COLUMNS, parent_id) : null;
+    if (parent && isDeletedComment(parent.row) && !hasReplies(sheet, parent_id)) {
+      sheet.deleteRow(parent.rowNumber);
+      removed.push(parent_id);
+    }
+    return { ok: true, comment_id: comment_id, removed: removed, placeholder: null };
   },
 
   // Saving a second review for the same book replaces the first.

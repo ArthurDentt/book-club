@@ -258,7 +258,7 @@ function markBookSeen(bookId) {
 // New = posted since your last visit, or past the page you had unlocked then
 // (so comments that were hidden as spoilers still get flagged once you catch up).
 function isCommentNew(comment, cutoff) {
-  if (!cutoff) return false;
+  if (!cutoff || isDeleted(comment)) return false;
   if (sameName(comment.author_name, state.userName)) {
     return false;
   }
@@ -296,6 +296,12 @@ function sameName(a, b) {
 
 function hasText(value) {
   return String(value ?? "").trim() !== "";
+}
+
+// A deleted comment that still has replies is kept with no name or text, and shows as "[deleted]"
+// so its thread still makes sense. It doesn't count as a thought.
+function isDeleted(comment) {
+  return !hasText(comment.comment_text);
 }
 
 function formatStars(rating) {
@@ -551,7 +557,7 @@ function watchDescriptions() {
 
 // --- Render Books & Up Next Poll ---
 function createStandardBookRow(book) {
-  const bookComments = state.comments.filter((c) => String(c.book_id) === String(book.book_id));
+  const bookComments = state.comments.filter((c) => String(c.book_id) === String(book.book_id) && !isDeleted(c));
   const bookReviews = state.reviews.filter((r) => String(r.book_id) === String(book.book_id));
   const savedPage = Number(state.progress[book.book_id] || 0);
   const isCompleted = book.status === "Completed";
@@ -982,6 +988,16 @@ function createCommentCardElement(c, isReply, rootId) {
   card.dataset.commentId = c.comment_id;
   card.dataset.rootId = rootId;
 
+  if (isDeleted(c)) {
+    card.innerHTML = `
+      <div class="comment-header">
+        <span class="comment-page">[p. ${escapeHtml(c.page_number)}]</span>
+      </div>
+      <div class="comment-body dim">[deleted]</div>
+    `;
+    return card;
+  }
+
   const headerHtml = `
     <div class="comment-header">
       <span class="comment-page">[p. ${escapeHtml(c.page_number)}]</span>
@@ -1089,15 +1105,13 @@ function toggleReaction(commentId, reaction_type, button) {
 function deleteComment(commentId, button) {
   runOnce(`delete:${commentId}`, button, async () => {
     try {
-      await apiRequest("deleteComment", {
+      const res = await apiRequest("deleteComment", {
         comment_id: commentId,
         author_name: state.userName.trim()
       });
       state.comments = state.comments
-        .filter((item) => item.comment_id !== commentId)
-        .map((item) =>
-          item.parent_id === commentId ? { ...item, parent_id: "" } : item
-        );
+        .filter((item) => !res.removed.includes(item.comment_id))
+        .map((item) => (res.placeholder && item.comment_id === res.placeholder.comment_id ? res.placeholder : item));
       delete state.replyDrafts[commentId];
       delete state.editDrafts[commentId];
       state.confirmDeleteId = null;
@@ -1214,23 +1228,14 @@ function renderReadingView() {
 
   const bookComments = state.comments.filter((c) => String(c.book_id) === String(book.book_id));
   const visible = bookComments.filter((c) => Number(c.page_number) <= currentPage);
-  const hiddenCount = bookComments.length - visible.length;
+  const shownCount = visible.filter((c) => !isDeleted(c)).length;
+  const hiddenCount = bookComments.filter((c) => !isDeleted(c)).length - shownCount;
 
-  el.spoilerStatus.textContent = `> Showing ${visible.length} thought${visible.length === 1 ? "" : "s"} up to page ${currentPage}. (${hiddenCount} future thought${hiddenCount === 1 ? "" : "s"} hidden)`;
-
-  el.commentsFeed.innerHTML = "";
-
-  if (visible.length === 0) {
-    const hint = currentPage === 0
-      ? "Set \"Show Comments Up To\" above to unlock thoughts!"
-      : "No thoughts posted up to this page yet. Be the first!";
-    el.commentsFeed.innerHTML = `<p class="dim">&gt; ${hint}</p>`;
-    return;
-  }
+  el.spoilerStatus.textContent = `> Showing ${shownCount} thought${shownCount === 1 ? "" : "s"} up to page ${currentPage}. (${hiddenCount} future thought${hiddenCount === 1 ? "" : "s"} hidden)`;
 
   const visibleById = new Map(visible.map((c) => [c.comment_id, c]));
   const repliesByParent = new Map();
-  const topLevel = [];
+  let topLevel = [];
 
   visible.forEach((c) => {
     if (c.parent_id && visibleById.has(c.parent_id)) {
@@ -1242,6 +1247,18 @@ function renderReadingView() {
       topLevel.push(c);
     }
   });
+  // A deleted comment is only there for its replies, so it's left out until one of them shows.
+  topLevel = topLevel.filter((c) => !isDeleted(c) || repliesByParent.has(c.comment_id));
+
+  el.commentsFeed.innerHTML = "";
+
+  if (topLevel.length === 0) {
+    const hint = currentPage === 0
+      ? "Set \"Show Comments Up To\" above to unlock thoughts!"
+      : "No thoughts posted up to this page yet. Be the first!";
+    el.commentsFeed.innerHTML = `<p class="dim">&gt; ${hint}</p>`;
+    return;
+  }
 
   topLevel.sort((a, b) => {
     const pageDiff = state.sortNewestFirst

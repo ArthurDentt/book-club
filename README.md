@@ -119,6 +119,9 @@ Each person's name color is stored once, in `People`, and the site looks it up b
 `name_color` columns in Comments, Reviews, Progress and Votes are from before that: nothing reads
 or writes them any more, but they stay so the columns after them don't move.
 
+A Comments row with an ID but a blank `comment_text` is a deleted comment kept so its replies still
+make sense; the site shows it as "[deleted]". It's removed along with its last reply.
+
 ## Tests
 
 The site itself has no build step; `package.json` exists only for the tests and for deploying the

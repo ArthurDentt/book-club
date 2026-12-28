@@ -294,12 +294,57 @@ describe("comments", () => {
     assert.deepEqual(post(seeded(), "editComment", { ...edit, page_number: 0 }), { ok: false, error: "Invalid edit data." });
   });
 
-  test("deleteComment removes your own comment and its reactions, and turns its replies into top-level comments", () => {
+  test("deleteComment keeps a comment with replies as a placeholder, without its name, text or reactions", () => {
     const b = seeded();
-    assert.deepEqual(post(b, "deleteComment", { comment_id: "c1", author_name: "ALEX" }), { ok: true, comment_id: "c1" });
-    assert.deepEqual(b.sheets.Comments.rows.map((r) => r[0]), ["comment_id", "c2", ""]);
-    assert.equal(b.sheets.Comments.rows[1][7], "");
+    assert.deepEqual(post(b, "deleteComment", { comment_id: "c1", author_name: "ALEX" }), {
+      ok: true,
+      comment_id: "c1",
+      removed: [],
+      placeholder: {
+        comment_id: "c1", book_id: "b1", timestamp: "2026-11-02T00:00:00.000Z", author_name: "", page_number: 10,
+        comment_text: "", parent_id: "", reactions: { plus1: [], bang: [], lol: [] }
+      }
+    });
+    assert.deepEqual(b.sheets.Comments.rows[1], ["c1", "b1", "2026-11-02T00:00:00.000Z", "", 10, "", "red", ""]);
+    assert.equal(b.sheets.Comments.rows[2][7], " c1 ", "the reply still points at it");
     assert.deepEqual(b.sheets.Reactions.rows.map((r) => r[0]), ["reaction_id", "x5"]);
+
+    const { comments } = post(b, "fetchData");
+    assert.deepEqual(comments.map((c) => [c.comment_id, c.author_name, c.comment_text]), [["c1", "", ""], ["c2", "Sam", "A reply"]]);
+  });
+
+  test("deleteComment removes a comment with no replies, and its reactions", () => {
+    const b = seeded();
+    assert.deepEqual(post(b, "deleteComment", { comment_id: "c2", author_name: "Sam" }), {
+      ok: true, comment_id: "c2", removed: ["c2"], placeholder: null
+    });
+    assert.deepEqual(b.sheets.Comments.rows.map((r) => r[0]), ["comment_id", "c1", ""]);
+    assert.deepEqual(b.sheets.Reactions.rows.map((r) => r[0]), ["reaction_id", "x1", "x2", "x3", "x4"]);
+  });
+
+  test("deleting the last reply to a placeholder removes the placeholder too", () => {
+    const b = seeded();
+    post(b, "deleteComment", { comment_id: "c1", author_name: "Alex" });
+    assert.deepEqual(post(b, "deleteComment", { comment_id: "c2", author_name: "Sam" }), {
+      ok: true, comment_id: "c2", removed: ["c2", "c1"], placeholder: null
+    });
+    assert.deepEqual(b.sheets.Comments.rows.map((r) => r[0]), ["comment_id", ""]);
+  });
+
+  test("a placeholder stays while it has other replies", () => {
+    const b = seeded();
+    const { comment } = post(b, "addComment", { book_id: "b1", author_name: "Kim", page_number: 12, comment_text: "Me too", parent_id: "c1" });
+    post(b, "deleteComment", { comment_id: "c1", author_name: "Alex" });
+    assert.deepEqual(post(b, "deleteComment", { comment_id: "c2", author_name: "Sam" }).removed, ["c2"]);
+    assert.deepEqual(b.sheets.Comments.rows.map((r) => r[0]), ["comment_id", "c1", "", comment.comment_id]);
+  });
+
+  test("a placeholder can't be reacted to, edited or deleted", () => {
+    const b = seeded();
+    post(b, "deleteComment", { comment_id: "c1", author_name: "Alex" });
+    assert.deepEqual(post(b, "toggleReaction", { comment_id: "c1", author_name: "Sam", reaction_type: "lol" }), { ok: false, error: "That comment was deleted." });
+    assert.deepEqual(post(b, "editComment", { comment_id: "c1", author_name: "Alex", page_number: 1, comment_text: "back" }), { ok: false, error: "You can only edit your own comments." });
+    assert.deepEqual(post(b, "deleteComment", { comment_id: "c1", author_name: "Alex" }), { ok: false, error: "You can only delete your own comments." });
   });
 
   test("deleteComment errors", () => {

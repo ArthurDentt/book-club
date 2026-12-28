@@ -435,6 +435,80 @@ describe("comments", () => {
     assert.equal(app.backend.db.comments.find((c) => c.comment_id === "c3"), undefined);
   });
 
+  describe("deleted comments with replies", () => {
+    const withReplies = (...extra) => {
+      const s = seed();
+      s.comments.push(
+        { comment_id: "c5", book_id: "b1", author_name: "Sam", page_number: 40, comment_text: "reply to Kyle", timestamp: OLD, parent_id: "c3" },
+        ...extra
+      );
+      return s;
+    };
+    const deleteMine = async (text) => {
+      app.commentCard(text).querySelector(".btn-delete").click();
+      app.commentCard(text).querySelector(".btn-confirm-delete").click();
+      await app.settle();
+    };
+
+    test("stay as [deleted] so the thread still reads", async () => {
+      app = await loadApp({ seed: withReplies() });
+      app.openBook("Dune");
+      await deleteMine("my own note");
+
+      const placeholder = app.commentCard("[deleted]");
+      assert.ok(placeholder);
+      assert.doesNotMatch(placeholder.textContent, /Kyle/);
+      assert.equal(placeholder.querySelector("button"), null, "no reactions, reply, edit or delete");
+      const reply = app.commentCard("reply to Kyle");
+      assert.ok(reply.classList.contains("comment-reply"));
+      assert.ok(reply.closest(".comment-thread").contains(placeholder));
+    });
+
+    test("don't count as thoughts or NEW", async () => {
+      app = await loadApp({
+        seed: withReplies({ comment_id: "c6", book_id: "b1", author_name: "", page_number: 30, comment_text: "", timestamp: OLD, parent_id: "" }),
+        storage: { fbc_last_seen: { b1: "2026-01-01T00:00:00.000Z" }, fbc_last_seen_page: { b1: 0 } }
+      });
+      // Dune has 5 comments besides the placeholder; 3 are someone else's within your page 100.
+      assert.match(app.$("#active-book-list").textContent, /5 thoughts/);
+      assert.match(app.$("#active-book-list").textContent, /\[3 NEW\]/);
+      app.openBook("Dune");
+      assert.match(app.$("#spoiler-status").textContent, /Showing 4 thoughts up to page 100\. \(1 future thought hidden\)/);
+      assert.equal(app.commentCard("[deleted]"), undefined, "c6 has no replies, so it isn't shown");
+    });
+
+    test("aren't shown until one of their replies is", async () => {
+      app = await loadApp({
+        seed: withReplies(
+          { comment_id: "c6", book_id: "b1", author_name: "", page_number: 60, comment_text: "", timestamp: OLD, parent_id: "" },
+          { comment_id: "c7", book_id: "b1", author_name: "Sam", page_number: 150, comment_text: "later reply", timestamp: OLD, parent_id: "c6" }
+        )
+      });
+      app.openBook("Dune");
+      assert.equal(app.commentCard("[deleted]"), undefined);
+
+      app.type(app.$("#current-page-input"), "150");
+      app.submit(app.$("#page-filter-form"));
+      await app.settle();
+      assert.ok(app.commentCard("later reply").closest(".comment-thread").contains(app.commentCard("[deleted]")));
+    });
+
+    test("go away with their last reply", async () => {
+      app = await loadApp({
+        seed: withReplies(
+          { comment_id: "c6", book_id: "b1", author_name: "", page_number: 30, comment_text: "", timestamp: OLD, parent_id: "" },
+          { comment_id: "c7", book_id: "b1", author_name: "Kyle", page_number: 30, comment_text: "my reply", timestamp: OLD, parent_id: "c6" }
+        )
+      });
+      app.openBook("Dune");
+      assert.ok(app.commentCard("[deleted]"));
+
+      await deleteMine("my reply");
+      assert.equal(app.commentCard("[deleted]"), undefined);
+      assert.deepEqual(app.backend.db.comments.map((c) => c.comment_id), ["c1", "c2", "c3", "c4", "c5"]);
+    });
+  });
+
   test("editing a comment saves the new text", async () => {
     app = await loadApp({ seed: seed() });
     app.openBook("Dune");
