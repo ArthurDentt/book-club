@@ -32,6 +32,7 @@ const state = {
   reviews: [],
   serverProgress: [],
   votes: [],
+  people: [],
   activeBookId: null,
   newBookStatus: "Up Next",
   selectedRating: null,
@@ -171,12 +172,59 @@ function applyNameColor() {
   el.reviewAuthorDisplay.classList.add(colorClass);
 }
 
+// Each person's color is stored once (the People sheet) and looked up by name, so changing yours
+// changes it on everything you've posted.
+function colorOf(name) {
+  const person = state.people.find((p) => sameName(p.author_name, name));
+  return person && NAME_COLORS.includes(person.name_color) ? person.name_color : "";
+}
+
+function setMyColor(color) {
+  state.nameColor = color;
+  localStorage.setItem(STORAGE_COLOR, color);
+  const me = state.people.find((p) => sameName(p.author_name, state.userName));
+  if (me) {
+    me.name_color = color;
+  } else {
+    state.people.push({ author_name: state.userName.trim(), name_color: color });
+  }
+  applyNameColor();
+}
+
 function cycleNameColor() {
   const currentIdx = NAME_COLORS.indexOf(state.nameColor);
-  const nextIdx = (currentIdx + 1) % NAME_COLORS.length;
-  state.nameColor = NAME_COLORS[nextIdx];
-  localStorage.setItem(STORAGE_COLOR, state.nameColor);
-  applyNameColor();
+  setMyColor(NAME_COLORS[(currentIdx + 1) % NAME_COLORS.length]);
+  if (state.activeBookId) {
+    renderReadingView();
+  } else {
+    renderBooks();
+  }
+  saveNameColor();
+}
+
+// Sends one request at a time while you click through colors, then saves the one you stopped on.
+let savingColor = null;
+async function saveNameColor() {
+  if (savingColor || !state.userName.trim()) return;
+  try {
+    while (savingColor !== state.nameColor) {
+      savingColor = state.nameColor;
+      await apiRequest("setNameColor", { author_name: state.userName.trim(), name_color: savingColor });
+    }
+  } catch (err) {
+    showMessage(err.message, true);
+  } finally {
+    savingColor = null;
+  }
+}
+
+// Like progress, the server's copy of your color (the latest one picked on any device) wins.
+// If the server doesn't have one for you yet, it gets this browser's.
+function syncNameColorFromServer() {
+  if (!state.userName.trim()) return;
+  const saved = colorOf(state.userName);
+  setMyColor(saved || state.nameColor);
+  if (!saved) saveNameColor();
 }
 
 function updateRatingButtons() {
@@ -209,7 +257,7 @@ function markBookSeen(bookId) {
 // (so comments that were hidden as spoilers still get flagged once you catch up).
 function isCommentNew(comment, cutoff) {
   if (!cutoff) return false;
-  if (String(comment.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase()) {
+  if (sameName(comment.author_name, state.userName)) {
     return false;
   }
   const cTime = new Date(comment.timestamp).getTime();
@@ -237,6 +285,11 @@ function normalizeStatus(status) {
   if (s === "completed") return "Completed";
   if (s === "up next") return "Up Next";
   return "Active";
+}
+
+// Names are matched the way the backend does: ignoring case and surrounding spaces.
+function sameName(a, b) {
+  return String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
 }
 
 function hasText(value) {
@@ -436,7 +489,9 @@ async function loadAllData() {
   state.reviews = data.reviews || [];
   state.serverProgress = data.progress || [];
   state.votes = data.votes || [];
+  state.people = data.people || [];
   syncProgressFromServer();
+  syncNameColorFromServer();
   renderBooks();
   if (state.activeBookId) {
     renderReadingView();
@@ -446,10 +501,9 @@ async function loadAllData() {
 // The server copy of your progress is the latest one saved from any device, so it wins over
 // this browser's localStorage. Books with no server entry keep whatever is stored locally.
 function syncProgressFromServer() {
-  const me = String(state.userName).trim().toLowerCase();
-  if (!me) return;
+  if (!state.userName.trim()) return;
   state.serverProgress.forEach((p) => {
-    if (String(p.author_name).trim().toLowerCase() !== me) return;
+    if (!sameName(p.author_name, state.userName)) return;
     const page = Number(p.current_page);
     if (isNaN(page) || page < 0) return;
     state.progress[String(p.book_id)] = page;
@@ -585,14 +639,12 @@ function renderBooks() {
   } else {
     upNextBooks.forEach((book) => {
       const bookVotes = state.votes.filter((v) => String(v.book_id) === String(book.book_id));
-      const hasVoted = bookVotes.some(
-        (v) => String(v.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase()
-      );
+      const hasVoted = bookVotes.some((v) => sameName(v.author_name, state.userName));
 
       const voterNamesHtml = bookVotes
         .map((v) => {
-          const validColor = NAME_COLORS.includes(v.name_color) ? v.name_color : "";
-          const cls = validColor ? `name-${validColor}` : "glow-white";
+          const color = colorOf(v.author_name);
+          const cls = color ? `name-${color}` : "glow-white";
           return `<span class="${cls}">${escapeHtml(v.author_name)}</span>`;
         })
         .join(", ");
@@ -632,19 +684,14 @@ function renderBooks() {
           try {
             const res = await apiRequest("toggleVote", {
               book_id: book.book_id,
-              author_name: state.userName.trim(),
-              name_color: state.nameColor
+              author_name: state.userName.trim()
             });
             if (res.voted) {
               state.votes.push(res.vote);
               showMessage(`Voted for "${book.title}"!`);
             } else {
               state.votes = state.votes.filter(
-                (v) =>
-                  !(
-                    String(v.book_id) === String(book.book_id) &&
-                    String(v.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase()
-                  )
+                (v) => !(String(v.book_id) === String(book.book_id) && sameName(v.author_name, state.userName))
               );
               showMessage(`Removed your vote for "${book.title}".`);
             }
@@ -697,9 +744,7 @@ function openBook(bookId) {
   el.commentPage.value = currentPage > 0 ? currentPage : 1;
 
   const existingReview = state.reviews.find(
-    (r) =>
-      String(r.book_id) === state.activeBookId &&
-      String(r.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase()
+    (r) => String(r.book_id) === state.activeBookId && sameName(r.author_name, state.userName)
   );
   state.selectedRating = existingReview ? Number(existingReview.rating) : null;
   el.reviewText.value = existingReview ? String(existingReview.review_text ?? "") : "";
@@ -770,8 +815,8 @@ function renderReviews(bookId) {
     el.reviewsList.innerHTML = `<span class="dim">none yet</span>`;
   } else {
     bookReviews.forEach((r) => {
-      const validColor = NAME_COLORS.includes(r.name_color) ? r.name_color : "";
-      const nameClass = validColor ? `bold name-${validColor}` : "bold glow-white";
+      const color = colorOf(r.author_name);
+      const nameClass = color ? `bold name-${color}` : "bold glow-white";
 
       const badge = document.createElement("span");
       badge.className = "meta-badge";
@@ -780,9 +825,7 @@ function renderReviews(bookId) {
     });
   }
 
-  const userReview = bookReviews.find(
-    (r) => String(r.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase()
-  );
+  const userReview = bookReviews.find((r) => sameName(r.author_name, state.userName));
   el.btnSubmitReview.textContent = userReview ? "[ Update Review ]" : "[ Save Review ]";
   updateRatingButtons();
 }
@@ -791,7 +834,6 @@ function renderReviews(bookId) {
 // ("Show Comments Up To") reaches the book's last page, or you click "Show anyway" (until you
 // leave the book). Your own final thoughts always show.
 function renderFinalThoughts(book) {
-  const me = String(state.userName).trim().toLowerCase();
   const withText = state.reviews.filter(
     (r) => String(r.book_id) === String(book.book_id) && hasText(r.review_text)
   );
@@ -805,7 +847,7 @@ function renderFinalThoughts(book) {
   const visible =
     finished || state.revealFinalThoughts
       ? withText
-      : withText.filter((r) => String(r.author_name).trim().toLowerCase() === me);
+      : withText.filter((r) => sameName(r.author_name, state.userName));
   const hiddenCount = withText.length - visible.length;
 
   if (hiddenCount > 0) {
@@ -827,12 +869,12 @@ function renderFinalThoughts(book) {
   }
 
   visible.forEach((r) => {
-    const validColor = NAME_COLORS.includes(r.name_color) ? r.name_color : "";
+    const color = colorOf(r.author_name);
     const card = document.createElement("article");
     card.className = "comment-card";
     card.innerHTML = `
       <div class="comment-header">
-        <span class="${validColor ? `comment-author name-${validColor}` : "comment-author"}">@${escapeHtml(r.author_name)}</span>
+        <span class="${color ? `comment-author name-${color}` : "comment-author"}">@${escapeHtml(r.author_name)}</span>
         <span class="glow-gold bold">${formatStars(r.rating)}</span>
       </div>
       <div class="comment-body">${renderMarkdown(r.review_text)}</div>
@@ -859,8 +901,8 @@ function renderFamilyProgress(book) {
   }
 
   entries.forEach((p) => {
-    const validColor = NAME_COLORS.includes(p.name_color) ? p.name_color : "";
-    const nameClass = validColor ? `bold name-${validColor}` : "bold glow-white";
+    const color = colorOf(p.author_name);
+    const nameClass = color ? `bold name-${color}` : "bold glow-white";
     const page = Number(p.current_page);
     const isDone = totalPages > 0 && page >= totalPages;
     const statusHtml = isDone
@@ -876,21 +918,18 @@ function renderFamilyProgress(book) {
 
 // --- Render Single Comment Card (Top-level or Reply) ---
 function createCommentCardElement(c, isReply, rootId) {
-  const validColor = NAME_COLORS.includes(c.name_color) ? c.name_color : "";
-  const authorClass = validColor ? `comment-author name-${validColor}` : "comment-author";
-  const isOwner =
-    String(c.author_name).trim().toLowerCase() === String(state.userName).trim().toLowerCase();
+  const color = colorOf(c.author_name);
+  const authorClass = color ? `comment-author name-${color}` : "comment-author";
+  const isOwner = sameName(c.author_name, state.userName);
   const showNew = isCommentNew(c, state.sessionCutoff);
 
   const reactions = c.reactions || { plus1: [], bang: [], lol: [] };
   const plus1List = Array.isArray(reactions.plus1) ? reactions.plus1 : [];
   const bangList = Array.isArray(reactions.bang) ? reactions.bang : [];
   const lolList = Array.isArray(reactions.lol) ? reactions.lol : [];
-  const lowerMe = String(state.userName).trim().toLowerCase();
-
-  const hasPlus1 = plus1List.some((n) => String(n).trim().toLowerCase() === lowerMe);
-  const hasBang = bangList.some((n) => String(n).trim().toLowerCase() === lowerMe);
-  const hasLol = lolList.some((n) => String(n).trim().toLowerCase() === lowerMe);
+  const hasPlus1 = plus1List.some((n) => sameName(n, state.userName));
+  const hasBang = bangList.some((n) => sameName(n, state.userName));
+  const hasLol = lolList.some((n) => sameName(n, state.userName));
 
   const card = document.createElement("article");
   card.className = isReply ? "comment-card comment-reply" : "comment-card";
@@ -1127,7 +1166,6 @@ function createCommentCardElement(c, isReply, rootId) {
             author_name: state.userName.trim(),
             page_number,
             comment_text,
-            name_color: state.nameColor,
             parent_id: rootId
           });
           state.comments.push(res.comment);
@@ -1254,13 +1292,10 @@ async function saveProgressEverywhere(bookId, page) {
     const res = await apiRequest("setProgress", {
       book_id: bookId,
       author_name,
-      current_page: page,
-      name_color: state.nameColor
+      current_page: page
     });
     const idx = state.serverProgress.findIndex(
-      (p) =>
-        String(p.book_id) === String(bookId) &&
-        String(p.author_name).trim().toLowerCase() === author_name.toLowerCase()
+      (p) => String(p.book_id) === String(bookId) && sameName(p.author_name, author_name)
     );
     if (idx !== -1) {
       state.serverProgress[idx] = res.progress;
@@ -1507,7 +1542,6 @@ el.commentForm.addEventListener("submit", (e) => {
         author_name,
         page_number,
         comment_text,
-        name_color: state.nameColor,
         parent_id: ""
       });
 
@@ -1547,14 +1581,11 @@ el.reviewForm.addEventListener("submit", (e) => {
         book_id: state.activeBookId,
         author_name,
         rating,
-        review_text,
-        name_color: state.nameColor
+        review_text
       });
 
       const idx = state.reviews.findIndex(
-        (r) =>
-          String(r.book_id) === String(state.activeBookId) &&
-          String(r.author_name).trim().toLowerCase() === author_name.toLowerCase()
+        (r) => String(r.book_id) === String(state.activeBookId) && sameName(r.author_name, author_name)
       );
       if (idx !== -1) {
         state.reviews[idx] = res.review;

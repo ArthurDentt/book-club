@@ -113,6 +113,11 @@ so run it again whenever an update adds a column or tab.
 | Progress  | `progress_id`, `book_id`, `timestamp`, `author_name`, `current_page`, `name_color` |
 | Votes     | `vote_id`, `book_id`, `timestamp`, `author_name`, `name_color` |
 | Reactions | `reaction_id`, `comment_id`, `timestamp`, `author_name`, `reaction_type` (`plus1`, `bang` or `lol`) |
+| People    | `author_name`, `name_color` (`yellow`, `red`, `blue`, `green`, `purple` or `rainbow`) |
+
+Each person's name color is stored once, in `People`, and the site looks it up by name. The
+`name_color` columns in Comments, Reviews, Progress and Votes are from before that: nothing reads
+or writes them any more, but they stay so the columns after them don't move.
 
 ## Tests
 

@@ -24,7 +24,8 @@ function sheets() {
     ],
     Progress: [["progress_id", "book_id", "timestamp", "author_name", "current_page", "name_color"]],
     Votes: [["vote_id", "book_id", "timestamp", "author_name", "name_color"]],
-    Reactions: [["reaction_id", "comment_id", "timestamp", "author_name", "reaction_type"]]
+    Reactions: [["reaction_id", "comment_id", "timestamp", "author_name", "reaction_type"]],
+    People: [["author_name", "name_color"]]
   };
 }
 
@@ -110,7 +111,7 @@ describe("review final thoughts", () => {
     assert.equal(res.updated, true);
     assert.equal(res.review.review_text, "Changed my mind");
     assert.equal(b.sheets.Reviews.rows.length, 2);
-    assert.deepEqual(b.sheets.Reviews.rows[1].slice(4), [3, "yellow", "Changed my mind"]);
+    assert.deepEqual(b.sheets.Reviews.rows[1].slice(4), [3, "", "Changed my mind"]);
 
     const { reviews } = b.post({ action: "fetchData", key: KEY });
     assert.equal(reviews[0].review_text, "Changed my mind");
@@ -143,6 +144,7 @@ function seeded() {
   );
   s.Progress.push(["p1", "b1", "2026-11-04T00:00:00.000Z", "Alex", 50.6, "blue"]);
   s.Votes.push(["v1", "b3", "2026-11-05T00:00:00.000Z", "Alex", "green"]);
+  s.People.push([" Alex ", "red"], ["Sam", "neon"], ["", ""]);
   return loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } });
 }
 
@@ -151,27 +153,31 @@ const ID = /^[0-9a-f]{8}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 describe("fetchData", () => {
-  test("turns every sheet's rows into objects, skipping blank rows", () => {
+  test("turns every sheet's rows into objects, skipping blank rows and the old name_color columns", () => {
     const res = post(seeded(), "fetchData");
     assert.deepEqual(res.books[0], { book_id: "b1", title: "Dune", author: "Frank Herbert", total_pages: 400, status: "Active", description: "" });
     assert.deepEqual(res.comments, [
       {
         comment_id: "c1", book_id: "b1", timestamp: "2026-11-02T00:00:00.000Z", author_name: "Alex", page_number: 10,
-        comment_text: "Top-level", name_color: "red", parent_id: "", reactions: { plus1: ["Sam"], bang: [], lol: [] }
+        comment_text: "Top-level", parent_id: "", reactions: { plus1: ["Sam"], bang: [], lol: [] }
       },
       {
         comment_id: "c2", book_id: "b1", timestamp: "2026-11-03T00:00:00.000Z", author_name: "Sam", page_number: 12,
-        comment_text: "A reply", name_color: "", parent_id: "c1", reactions: { plus1: [], bang: ["Alex"], lol: [] }
+        comment_text: "A reply", parent_id: "c1", reactions: { plus1: [], bang: ["Alex"], lol: [] }
       }
     ]);
     assert.deepEqual(res.reviews, [
-      { review_id: "r1", book_id: "b1", timestamp: "2026-11-01T00:00:00.000Z", author_name: "Alex", rating: 5, name_color: "red", review_text: "" }
+      { review_id: "r1", book_id: "b1", timestamp: "2026-11-01T00:00:00.000Z", author_name: "Alex", rating: 5, review_text: "" }
     ]);
     assert.deepEqual(res.progress, [
-      { progress_id: "p1", book_id: "b1", timestamp: "2026-11-04T00:00:00.000Z", author_name: "Alex", current_page: 51, name_color: "blue" }
+      { progress_id: "p1", book_id: "b1", timestamp: "2026-11-04T00:00:00.000Z", author_name: "Alex", current_page: 51 }
     ]);
     assert.deepEqual(res.votes, [
-      { vote_id: "v1", book_id: "b3", timestamp: "2026-11-05T00:00:00.000Z", author_name: "Alex", name_color: "green" }
+      { vote_id: "v1", book_id: "b3", timestamp: "2026-11-05T00:00:00.000Z", author_name: "Alex" }
+    ]);
+    assert.deepEqual(res.people, [
+      { author_name: "Alex", name_color: "red" },
+      { author_name: "Sam", name_color: "" }
     ]);
   });
 
@@ -210,8 +216,8 @@ describe("votes", () => {
     const added = post(b, "toggleVote", { book_id: "b3", author_name: " Sam ", name_color: "PURPLE" });
     assert.equal(added.voted, true);
     assert.match(added.vote.timestamp, ISO);
-    assert.deepEqual(added.vote, { vote_id: added.vote.vote_id, book_id: "b3", timestamp: added.vote.timestamp, author_name: "Sam", name_color: "purple" });
-    assert.deepEqual(b.sheets.Votes.rows.at(-1), [added.vote.vote_id, "b3", added.vote.timestamp, "Sam", "purple"]);
+    assert.deepEqual(added.vote, { vote_id: added.vote.vote_id, book_id: "b3", timestamp: added.vote.timestamp, author_name: "Sam" });
+    assert.deepEqual(b.sheets.Votes.rows.at(-1), [added.vote.vote_id, "b3", added.vote.timestamp, "Sam", ""]);
 
     const removed = post(b, "toggleVote", { book_id: "b3", author_name: "alex" });
     assert.deepEqual(removed, { ok: true, voted: false, vote_id: "v1", book_id: "b3", author_name: "alex" });
@@ -232,9 +238,9 @@ describe("comments", () => {
     assert.match(c.timestamp, ISO);
     assert.deepEqual(c, {
       comment_id: c.comment_id, book_id: "b1", timestamp: c.timestamp, author_name: "Kim", page_number: 33,
-      comment_text: "Hi", name_color: "yellow", parent_id: "c1", reactions: { plus1: [], bang: [], lol: [] }
+      comment_text: "Hi", parent_id: "c1", reactions: { plus1: [], bang: [], lol: [] }
     });
-    assert.deepEqual(b.sheets.Comments.rows.at(-1), [c.comment_id, "b1", c.timestamp, "Kim", 33, "Hi", "yellow", "c1"]);
+    assert.deepEqual(b.sheets.Comments.rows.at(-1), [c.comment_id, "b1", c.timestamp, "Kim", 33, "Hi", "", "c1"]);
   });
 
   test("addComment defaults to page 1 and needs a book, author and text", () => {
@@ -275,7 +281,7 @@ describe("comments", () => {
       ok: true,
       comment: {
         comment_id: "c2", book_id: "b1", timestamp: "2026-11-03T00:00:00.000Z", author_name: "Sam", page_number: 14,
-        comment_text: "Edited", name_color: "", parent_id: "c1", reactions: { plus1: [], bang: ["Alex"], lol: [] }
+        comment_text: "Edited", parent_id: "c1", reactions: { plus1: [], bang: ["Alex"], lol: [] }
       }
     });
     assert.deepEqual(b.sheets.Comments.rows[2].slice(4, 6), [14, "Edited"]);
@@ -313,8 +319,8 @@ describe("reviews and progress", () => {
     const res = post(b, "addReview", { book_id: "b2", author_name: "Sam", rating: 3.6, name_color: "blue" });
     const r = res.review;
     assert.match(r.review_id, ID);
-    assert.deepEqual(res, { ok: true, updated: false, review: { review_id: r.review_id, book_id: "b2", timestamp: r.timestamp, author_name: "Sam", rating: 4, name_color: "blue", review_text: "" } });
-    assert.deepEqual(b.sheets.Reviews.rows.at(-1), [r.review_id, "b2", r.timestamp, "Sam", 4, "blue", ""]);
+    assert.deepEqual(res, { ok: true, updated: false, review: { review_id: r.review_id, book_id: "b2", timestamp: r.timestamp, author_name: "Sam", rating: 4, review_text: "" } });
+    assert.deepEqual(b.sheets.Reviews.rows.at(-1), [r.review_id, "b2", r.timestamp, "Sam", 4, "", ""]);
     assert.deepEqual(post(b, "addReview", { book_id: "b1", author_name: "alex", rating: 1 }).review.review_id, "r1");
   });
 
@@ -324,17 +330,82 @@ describe("reviews and progress", () => {
     const p = added.progress;
     assert.match(p.progress_id, ID);
     assert.match(p.timestamp, ISO);
-    assert.deepEqual(added, { ok: true, progress: { progress_id: p.progress_id, book_id: "b2", timestamp: p.timestamp, author_name: "Sam", current_page: 20, name_color: "red" } });
-    assert.deepEqual(b.sheets.Progress.rows.at(-1), [p.progress_id, "b2", p.timestamp, "Sam", 20, "red"]);
+    assert.deepEqual(added, { ok: true, progress: { progress_id: p.progress_id, book_id: "b2", timestamp: p.timestamp, author_name: "Sam", current_page: 20 } });
+    assert.deepEqual(b.sheets.Progress.rows.at(-1), [p.progress_id, "b2", p.timestamp, "Sam", 20, ""]);
 
     const updated = post(b, "setProgress", { book_id: "b1", author_name: "ALEX", current_page: 99.5 });
-    assert.deepEqual(updated, { ok: true, progress: { progress_id: "p1", book_id: "b1", timestamp: updated.progress.timestamp, author_name: "ALEX", current_page: 100, name_color: "yellow" } });
-    assert.deepEqual(b.sheets.Progress.rows[1], ["p1", "b1", updated.progress.timestamp, "ALEX", 100, "yellow"]);
+    assert.deepEqual(updated, { ok: true, progress: { progress_id: "p1", book_id: "b1", timestamp: updated.progress.timestamp, author_name: "ALEX", current_page: 100 } });
+    assert.deepEqual(b.sheets.Progress.rows[1], ["p1", "b1", updated.progress.timestamp, "ALEX", 100, ""]);
     assert.equal(b.sheets.Progress.rows.length, 3);
   });
 
   test("setProgress rejects a negative page", () => {
     assert.deepEqual(post(seeded(), "setProgress", { book_id: "b1", author_name: "Sam", current_page: -1 }), { ok: false, error: "Invalid progress data." });
+  });
+});
+
+describe("people", () => {
+  test("setNameColor adds a person, then changes their color (names match in any case)", () => {
+    const b = seeded();
+    assert.deepEqual(post(b, "setNameColor", { author_name: " Kim ", name_color: "GREEN" }), { ok: true, person: { author_name: "Kim", name_color: "green" } });
+    assert.deepEqual(b.sheets.People.rows.at(-1), ["Kim", "green"]);
+
+    assert.deepEqual(post(b, "setNameColor", { author_name: "alex", name_color: "purple" }), { ok: true, person: { author_name: "Alex", name_color: "purple" } });
+    assert.deepEqual(b.sheets.People.rows[1], [" Alex ", "purple"]);
+    assert.equal(b.sheets.People.rows.length, 5);
+  });
+
+  test("setNameColor turns an unknown color into yellow and needs a name", () => {
+    assert.equal(post(seeded(), "setNameColor", { author_name: "Kim", name_color: "neon" }).person.name_color, "yellow");
+    assert.deepEqual(post(seeded(), "setNameColor", { name_color: "red" }), { ok: false, error: "Missing author name." });
+  });
+
+  test("new rows don't copy a color, so the person's one color applies everywhere", () => {
+    const b = seeded();
+    post(b, "addComment", { book_id: "b1", author_name: "Alex", comment_text: "Hi", name_color: "blue" });
+    post(b, "setNameColor", { author_name: "Alex", name_color: "green" });
+    const res = post(b, "fetchData");
+    assert.equal(res.comments.at(-1).name_color, undefined);
+    assert.deepEqual(res.people[0], { author_name: "Alex", name_color: "green" });
+  });
+});
+
+describe("migratePeople", () => {
+  // Colors copied onto rows, the way the site saved them before the People tab.
+  function oldSheets() {
+    const s = sheets();
+    delete s.People;
+    s.Comments.push(
+      ["c1", "b1", "2026-11-02T00:00:00.000Z", "Alex", 10, "Old", "red", ""],
+      ["c2", "b1", "2026-11-09T00:00:00.000Z", "alex ", 12, "Newer", "blue", ""],
+      ["c3", "b1", "", "Sam", 12, "No time", "green", ""],
+      ["c4", "b1", "2026-11-09T00:00:00.000Z", "Kim", 12, "Bad color", "neon", ""]
+    );
+    s.Progress.push(["p1", "b1", "2026-11-05T00:00:00.000Z", "Sam", 50, "purple"]);
+    s.Votes.push(["v1", "b3", "2026-11-01T00:00:00.000Z", "Alex", "green"]);
+    return s;
+  }
+
+  test("gives everyone the color of their newest row", () => {
+    const b = loadBackend({ sheets: oldSheets(), properties: { ACCESS_KEY: KEY } });
+    b.fn.migratePeople();
+    assert.deepEqual(b.sheets.People.rows, [
+      ["author_name", "name_color"],
+      ["alex", "blue"],
+      ["Sam", "purple"]
+    ]);
+    assert.match(b.logs.at(-1), /^Added 2 people/);
+    assert.equal(b.sheets.Comments.rows[1][6], "red");
+  });
+
+  test("leaves people who are already there alone, so it's safe to run again", () => {
+    const s = oldSheets();
+    s.People = [["author_name", "name_color"], ["ALEX", "yellow"]];
+    const b = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } });
+    b.fn.migratePeople();
+    b.fn.migratePeople();
+    assert.deepEqual(b.sheets.People.rows.slice(1), [["ALEX", "yellow"], ["Sam", "purple"]]);
+    assert.match(b.logs.at(-1), /^Added 0 people/);
   });
 });
 
@@ -345,7 +416,8 @@ describe("setupSheets", () => {
     Reviews: ["review_id", "book_id", "timestamp", "author_name", "rating", "name_color", "review_text"],
     Progress: ["progress_id", "book_id", "timestamp", "author_name", "current_page", "name_color"],
     Votes: ["vote_id", "book_id", "timestamp", "author_name", "name_color"],
-    Reactions: ["reaction_id", "comment_id", "timestamp", "author_name", "reaction_type"]
+    Reactions: ["reaction_id", "comment_id", "timestamp", "author_name", "reaction_type"],
+    People: ["author_name", "name_color"]
   };
 
   test("creates every tab with its header row, matching the README's columns", () => {
