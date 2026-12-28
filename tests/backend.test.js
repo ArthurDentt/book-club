@@ -17,13 +17,14 @@ function sheets() {
       ["b3", "Ulysses", "James Joyce", 700, "up next"],
       ["b4", "Typo", "X", 1, "actve"]
     ],
-    Comments: [["comment_id", "book_id", "timestamp", "author_name", "page_number", "comment_text", "name_color", "parent_id", "reactions"]],
+    Comments: [["comment_id", "book_id", "timestamp", "author_name", "page_number", "comment_text", "name_color", "parent_id"]],
     Reviews: [
       ["review_id", "book_id", "timestamp", "author_name", "rating", "name_color"],
       ["r1", "b1", "2026-11-01T00:00:00.000Z", "Alex", 5, "red"]
     ],
     Progress: [["progress_id", "book_id", "timestamp", "author_name", "current_page", "name_color"]],
-    Votes: [["vote_id", "book_id", "timestamp", "author_name", "name_color"]]
+    Votes: [["vote_id", "book_id", "timestamp", "author_name", "name_color"]],
+    Reactions: [["reaction_id", "comment_id", "timestamp", "author_name", "reaction_type"]]
   };
 }
 
@@ -128,9 +129,17 @@ describe("review final thoughts", () => {
 function seeded() {
   const s = sheets();
   s.Comments.push(
-    ["c1", "b1", "2026-11-02T00:00:00.000Z", "Alex", 10, "Top-level", "red", "", '{"plus1":["Sam"],"bang":[],"lol":[]}'],
-    ["c2", "b1", "2026-11-03T00:00:00.000Z", "Sam", 12, "A reply", "neon", " c1 ", "not json"],
-    ["", "", "", "", "", "", "", "", ""]
+    ["c1", "b1", "2026-11-02T00:00:00.000Z", "Alex", 10, "Top-level", "red", ""],
+    ["c2", "b1", "2026-11-03T00:00:00.000Z", "Sam", 12, "A reply", "neon", " c1 "],
+    ["", "", "", "", "", "", "", ""]
+  );
+  // Hand-edited oddities: a name twice in different case, an unknown type, a blank name.
+  s.Reactions.push(
+    ["x1", "c1", "2026-11-02T01:00:00.000Z", "Sam", "plus1"],
+    ["x2", " c1 ", "", "sam ", "plus1"],
+    ["x3", "c1", "", "Kim", "heart"],
+    ["x4", "c1", "", "", "lol"],
+    ["x5", "c2", "", "Alex", "bang"]
   );
   s.Progress.push(["p1", "b1", "2026-11-04T00:00:00.000Z", "Alex", 50.6, "blue"]);
   s.Votes.push(["v1", "b3", "2026-11-05T00:00:00.000Z", "Alex", "green"]);
@@ -152,7 +161,7 @@ describe("fetchData", () => {
       },
       {
         comment_id: "c2", book_id: "b1", timestamp: "2026-11-03T00:00:00.000Z", author_name: "Sam", page_number: 12,
-        comment_text: "A reply", name_color: "", parent_id: "c1", reactions: { plus1: [], bang: [], lol: [] }
+        comment_text: "A reply", name_color: "", parent_id: "c1", reactions: { plus1: [], bang: ["Alex"], lol: [] }
       }
     ]);
     assert.deepEqual(res.reviews, [
@@ -215,7 +224,7 @@ describe("votes", () => {
 });
 
 describe("comments", () => {
-  test("addComment writes a row with empty reactions and returns the comment", () => {
+  test("addComment writes a row and returns the comment, with no reactions yet", () => {
     const b = seeded();
     const res = post(b, "addComment", { book_id: "b1", author_name: " Kim ", page_number: "33", comment_text: " Hi ", name_color: "nope", parent_id: " c1 " });
     const c = res.comment;
@@ -225,7 +234,7 @@ describe("comments", () => {
       comment_id: c.comment_id, book_id: "b1", timestamp: c.timestamp, author_name: "Kim", page_number: 33,
       comment_text: "Hi", name_color: "yellow", parent_id: "c1", reactions: { plus1: [], bang: [], lol: [] }
     });
-    assert.deepEqual(b.sheets.Comments.rows.at(-1), [c.comment_id, "b1", c.timestamp, "Kim", 33, "Hi", "yellow", "c1", '{"plus1":[],"bang":[],"lol":[]}']);
+    assert.deepEqual(b.sheets.Comments.rows.at(-1), [c.comment_id, "b1", c.timestamp, "Kim", 33, "Hi", "yellow", "c1"]);
   });
 
   test("addComment defaults to page 1 and needs a book, author and text", () => {
@@ -233,13 +242,25 @@ describe("comments", () => {
     assert.deepEqual(post(seeded(), "addComment", { book_id: "b1", author_name: "Kim" }), { ok: false, error: "Missing required comment fields." });
   });
 
-  test("toggleReaction adds and removes a name (any case) and saves JSON in the reactions column", () => {
+  test("toggleReaction adds a row to Reactions, then removes it (names match in any case)", () => {
     const b = seeded();
-    assert.deepEqual(post(b, "toggleReaction", { comment_id: "c1", author_name: "Kim", reaction_type: "lol" }), {
-      ok: true, comment_id: "c1", reactions: { plus1: ["Sam"], bang: [], lol: ["Kim"] }
-    });
-    assert.deepEqual(post(b, "toggleReaction", { comment_id: "c1", author_name: "sam", reaction_type: "plus1" }).reactions, { plus1: [], bang: [], lol: ["Kim"] });
-    assert.equal(b.sheets.Comments.rows[1][8], '{"plus1":[],"bang":[],"lol":["Kim"]}');
+    const added = post(b, "toggleReaction", { comment_id: "c1", author_name: " Kim ", reaction_type: "lol" });
+    assert.deepEqual(added, { ok: true, comment_id: "c1", reactions: { plus1: ["Sam"], bang: [], lol: ["Kim"] } });
+    const row = b.sheets.Reactions.rows.at(-1);
+    assert.match(row[0], ID);
+    assert.match(row[2], ISO);
+    assert.deepEqual(row.slice(1), ["c1", row[2], "Kim", "lol"]);
+
+    assert.deepEqual(post(b, "toggleReaction", { comment_id: "c1", author_name: "kim", reaction_type: "lol" }).reactions, { plus1: ["Sam"], bang: [], lol: [] });
+    assert.equal(b.sheets.Reactions.rows.length, 6);
+  });
+
+  test("toggleReaction only removes the row for that comment and reaction type", () => {
+    const b = seeded();
+    post(b, "toggleReaction", { comment_id: "c1", author_name: "Alex", reaction_type: "bang" });
+    assert.deepEqual(post(b, "fetchData").comments.map((c) => c.reactions.bang), [["Alex"], ["Alex"]]);
+    post(b, "toggleReaction", { comment_id: "c1", author_name: "Alex", reaction_type: "bang" });
+    assert.deepEqual(post(b, "fetchData").comments.map((c) => c.reactions.bang), [[], ["Alex"]]);
   });
 
   test("toggleReaction errors", () => {
@@ -254,7 +275,7 @@ describe("comments", () => {
       ok: true,
       comment: {
         comment_id: "c2", book_id: "b1", timestamp: "2026-11-03T00:00:00.000Z", author_name: "Sam", page_number: 14,
-        comment_text: "Edited", name_color: "", parent_id: "c1", reactions: { plus1: [], bang: [], lol: [] }
+        comment_text: "Edited", name_color: "", parent_id: "c1", reactions: { plus1: [], bang: ["Alex"], lol: [] }
       }
     });
     assert.deepEqual(b.sheets.Comments.rows[2].slice(4, 6), [14, "Edited"]);
@@ -267,11 +288,12 @@ describe("comments", () => {
     assert.deepEqual(post(seeded(), "editComment", { ...edit, page_number: 0 }), { ok: false, error: "Invalid edit data." });
   });
 
-  test("deleteComment removes your own comment and turns its replies into top-level comments", () => {
+  test("deleteComment removes your own comment and its reactions, and turns its replies into top-level comments", () => {
     const b = seeded();
     assert.deepEqual(post(b, "deleteComment", { comment_id: "c1", author_name: "ALEX" }), { ok: true, comment_id: "c1" });
     assert.deepEqual(b.sheets.Comments.rows.map((r) => r[0]), ["comment_id", "c2", ""]);
     assert.equal(b.sheets.Comments.rows[1][7], "");
+    assert.deepEqual(b.sheets.Reactions.rows.map((r) => r[0]), ["reaction_id", "x5"]);
   });
 
   test("deleteComment errors", () => {
@@ -319,10 +341,11 @@ describe("reviews and progress", () => {
 describe("setupSheets", () => {
   const HEADERS = {
     Books: ["book_id", "title", "author", "total_pages", "status", "description"],
-    Comments: ["comment_id", "book_id", "timestamp", "author_name", "page_number", "comment_text", "name_color", "parent_id", "reactions"],
+    Comments: ["comment_id", "book_id", "timestamp", "author_name", "page_number", "comment_text", "name_color", "parent_id"],
     Reviews: ["review_id", "book_id", "timestamp", "author_name", "rating", "name_color", "review_text"],
     Progress: ["progress_id", "book_id", "timestamp", "author_name", "current_page", "name_color"],
-    Votes: ["vote_id", "book_id", "timestamp", "author_name", "name_color"]
+    Votes: ["vote_id", "book_id", "timestamp", "author_name", "name_color"],
+    Reactions: ["reaction_id", "comment_id", "timestamp", "author_name", "reaction_type"]
   };
 
   test("creates every tab with its header row, matching the README's columns", () => {
@@ -334,7 +357,7 @@ describe("setupSheets", () => {
     }
     const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
     for (const [name, header] of Object.entries(HEADERS)) {
-      assert.ok(readme.includes(`| ${name.padEnd(8)} | ${header.map((c) => `\`${c}\``).join(", ")} |`), name);
+      assert.ok(readme.includes(`| ${name.padEnd(9)} | ${header.map((c) => `\`${c}\``).join(", ")}`), name);
     }
   });
 
@@ -351,6 +374,68 @@ describe("setupSheets", () => {
     assert.deepEqual(b.sheets.Comments.rows[0], [...HEADERS.Comments.slice(0, 5), "Comment (my label)", ...HEADERS.Comments.slice(6)]);
     assert.deepEqual(b.sheets.Comments.rows[1], ["c1", "b1", "", "Alex", 3, "Hi"]);
     assert.deepEqual(b.sheets.Votes.rows, [HEADERS.Votes]);
+  });
+});
+
+describe("migrateReactions", () => {
+  // A sheet from before the Reactions tab: JSON in a ninth "reactions" column of Comments.
+  function oldSheets() {
+    const s = sheets();
+    delete s.Reactions;
+    s.Comments[0].push("reactions");
+    s.Comments.push(
+      ["c1", "b1", "", "Alex", 10, "Top-level", "red", "", '{"plus1":["Sam"," Kim "],"bang":[],"lol":["Alex"]}'],
+      ["c2", "b1", "", "Sam", 12, "A reply", "", "c1", "not json"],
+      ["c3", "b1", "", "Sam", 12, "No reactions", "", "", ""],
+      ["c4", "b1", "", "Sam", 12, "Odd JSON", "", "", '{"plus1":"Sam","heart":["Kim"],"bang":[""]}']
+    );
+    return s;
+  }
+
+  test("copies the JSON into the Reactions tab, then empties the old cells", () => {
+    const s = oldSheets();
+    const oldComments = structuredClone(s.Comments);
+    const b = loadBackend({ sheets: s, properties: { ACCESS_KEY: KEY } });
+    b.fn.migrateReactions();
+
+    assert.deepEqual(b.sheets.Reactions.rows.slice(1).map((r) => r.slice(1)), [
+      ["c1", "", "Sam", "plus1"],
+      ["c1", "", "Kim", "plus1"],
+      ["c1", "", "Alex", "lol"]
+    ]);
+    b.sheets.Reactions.rows.slice(1).forEach((r) => assert.match(r[0], ID));
+    assert.deepEqual(b.sheets.Comments.rows, oldComments.map((r, i) => (i === 0 ? r : [...r.slice(0, 8), ""])));
+    assert.match(b.logs.at(-1), /^Added 3 reactions/);
+
+    const res = b.post({ action: "fetchData", key: KEY });
+    assert.deepEqual(res.comments[0].reactions, { plus1: ["Sam", "Kim"], bang: [], lol: ["Alex"] });
+  });
+
+  test("running it again doesn't bring back reactions removed since", () => {
+    const b = loadBackend({ sheets: oldSheets(), properties: { ACCESS_KEY: KEY } });
+    b.fn.migrateReactions();
+    const toggle = (author_name, reaction_type) => b.post({ action: "toggleReaction", key: KEY, comment_id: "c1", author_name, reaction_type });
+    toggle("Sam", "plus1");
+    toggle("Sam", "bang");
+    b.fn.migrateReactions();
+    assert.match(b.logs.at(-1), /^Added 0 reactions/);
+    assert.deepEqual(b.post({ action: "fetchData", key: KEY }).comments[0].reactions, { plus1: ["Kim"], bang: ["Sam"], lol: ["Alex"] });
+  });
+
+  test("picks up reactions the old site saved after a first run", () => {
+    const b = loadBackend({ sheets: oldSheets(), properties: { ACCESS_KEY: KEY } });
+    b.fn.migrateReactions();
+    b.sheets.Comments.rows[3][8] = '{"plus1":["Sam"],"bang":[],"lol":[]}';
+    b.fn.migrateReactions();
+    assert.match(b.logs.at(-1), /^Added 1 reactions/);
+    assert.deepEqual(b.post({ action: "fetchData", key: KEY }).comments[2].reactions.plus1, ["Sam"]);
+  });
+
+  test("does nothing on a sheet without the old column", () => {
+    const b = seeded();
+    b.fn.migrateReactions();
+    assert.equal(b.sheets.Reactions.rows.length, 6);
+    assert.match(b.logs.at(-1), /nothing to move/);
   });
 });
 
