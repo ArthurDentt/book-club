@@ -13,17 +13,17 @@ function getAccessKey() {
 // Column order for each sheet. The code reads and writes by position, so keep the sheets in this order.
 // Rows from before a column was added have it blank.
 const BOOK_COLUMNS = ["book_id", "title", "author", "total_pages", "status", "description"];
-const COMMENT_COLUMNS = [
-  "comment_id", "book_id", "timestamp", "author_name", "page_number", "comment_text", "name_color", "parent_id", "reactions"
-];
+const COMMENT_COLUMNS = ["comment_id", "book_id", "timestamp", "author_name", "page_number", "comment_text", "name_color", "parent_id"];
 // Reviews, Progress and Votes have at most one row per person per book.
 const REVIEW_COLUMNS = ["review_id", "book_id", "timestamp", "author_name", "rating", "name_color", "review_text"];
 const PROGRESS_COLUMNS = ["progress_id", "book_id", "timestamp", "author_name", "current_page", "name_color"];
 const VOTE_COLUMNS = ["vote_id", "book_id", "timestamp", "author_name", "name_color"];
+// One row per comment, person and reaction type.
+const REACTION_COLUMNS = ["reaction_id", "comment_id", "timestamp", "author_name", "reaction_type"];
 
 const SHEETS = [
   ["Books", BOOK_COLUMNS], ["Comments", COMMENT_COLUMNS], ["Reviews", REVIEW_COLUMNS],
-  ["Progress", PROGRESS_COLUMNS], ["Votes", VOTE_COLUMNS]
+  ["Progress", PROGRESS_COLUMNS], ["Votes", VOTE_COLUMNS], ["Reactions", REACTION_COLUMNS]
 ];
 
 const ALLOWED_COLORS = ["yellow", "red", "blue", "green", "purple", "rainbow"];
@@ -31,9 +31,9 @@ const ALLOWED_STATUSES = ["Active", "Up Next", "Completed"];
 const ALLOWED_REACTIONS = ["plus1", "bang", "lol"];
 
 // Run this from the Apps Script editor (choose setupSheets, then Run) to create the Books,
-// Comments, Reviews, Progress and Votes tabs with their header rows. The rest of the code assumes
-// they exist. Run it again after an update adds columns or tabs: it fills in any blank header cells
-// and leaves everything else alone.
+// Comments, Reviews, Progress, Votes and Reactions tabs with their header rows. The rest of the code
+// assumes they exist. Run it again after an update adds columns or tabs: it fills in any blank header
+// cells and leaves everything else alone.
 function setupSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   SHEETS.forEach(function (pair) {
@@ -68,20 +68,6 @@ function normalizeStatus(raw) {
 
 function emptyReactions() {
   return { plus1: [], bang: [], lol: [] };
-}
-
-function parseReactions(raw) {
-  if (!raw) return emptyReactions();
-  try {
-    const parsed = JSON.parse(String(raw));
-    return {
-      plus1: Array.isArray(parsed.plus1) ? parsed.plus1.map(String) : [],
-      bang: Array.isArray(parsed.bang) ? parsed.bang.map(String) : [],
-      lol: Array.isArray(parsed.lol) ? parsed.lol.map(String) : []
-    };
-  } catch (e) {
-    return emptyReactions();
-  }
 }
 
 function newId() {
@@ -152,6 +138,17 @@ function findPersonsRow(sheet, columns, book_id, author_name) {
   });
 }
 
+// Deletes the row `matches` finds, or adds `entry` if there isn't one. Returns the deleted row, or null.
+function toggleRow(sheet, columns, matches, entry) {
+  const found = findRow(sheet, columns, matches);
+  if (found) {
+    sheet.deleteRow(found.rowNumber);
+    return found.row;
+  }
+  sheet.appendRow(objectToRow(entry, columns));
+  return null;
+}
+
 // Saves `entry` over the person's row for the same book (keeping its ID), or as a new row.
 // Fills in entry's ID and returns true if it replaced an existing row.
 function saveOnePerPerson(sheet, columns, entry) {
@@ -176,8 +173,31 @@ function cleanComment(comment) {
   comment.page_number = Number(comment.page_number) || 0;
   comment.name_color = storedColor(comment.name_color);
   comment.parent_id = comment.parent_id.trim();
-  comment.reactions = parseReactions(comment.reactions);
   return comment;
+}
+
+function cleanReaction(reaction) {
+  reaction.comment_id = reaction.comment_id.trim();
+  reaction.author_name = reaction.author_name.trim();
+  reaction.reaction_type = reaction.reaction_type.trim();
+  return reaction;
+}
+
+// The site gets each comment's reactions as { plus1: [names], bang: [names], lol: [names] }.
+// This builds that for every comment from the Reactions sheet, listing each name once per type.
+function reactionsByComment(ss) {
+  const byComment = {};
+  readRows(ss.getSheetByName("Reactions"), REACTION_COLUMNS, "comment_id", cleanReaction).forEach(function (r) {
+    if (!r.author_name || ALLOWED_REACTIONS.indexOf(r.reaction_type) === -1) return;
+    const reactions = byComment[r.comment_id] || (byComment[r.comment_id] = emptyReactions());
+    const names = reactions[r.reaction_type];
+    if (!names.some(function (name) { return sameName(name, r.author_name); })) names.push(r.author_name);
+  });
+  return byComment;
+}
+
+function commentReactions(ss, comment_id) {
+  return reactionsByComment(ss)[comment_id] || emptyReactions();
 }
 
 function cleanReview(review) {
@@ -204,10 +224,15 @@ function cleanVote(vote) {
 
 const READ_ACTIONS = {
   fetchData: function (ss) {
+    const reactions = reactionsByComment(ss);
+    const comments = readRows(ss.getSheetByName("Comments"), COMMENT_COLUMNS, "comment_text", cleanComment);
+    comments.forEach(function (c) {
+      c.reactions = reactions[c.comment_id] || emptyReactions();
+    });
     return {
       ok: true,
       books: readRows(ss.getSheetByName("Books"), BOOK_COLUMNS, "title", cleanBook),
-      comments: readRows(ss.getSheetByName("Comments"), COMMENT_COLUMNS, "comment_text", cleanComment),
+      comments: comments,
       reviews: readRows(ss.getSheetByName("Reviews"), REVIEW_COLUMNS, "author_name", cleanReview),
       progress: readRows(ss.getSheetByName("Progress"), PROGRESS_COLUMNS, "author_name", cleanProgress),
       votes: readRows(ss.getSheetByName("Votes"), VOTE_COLUMNS, "author_name", cleanVote)
@@ -249,17 +274,10 @@ const WRITE_ACTIONS = {
   },
 
   toggleVote: function (ss, payload) {
-    const sheet = ss.getSheetByName("Votes");
     const book_id = String(payload.book_id || "");
     const author_name = String(payload.author_name || "").trim();
     if (!book_id || !author_name) {
       return { ok: false, error: "Missing book ID or author name." };
-    }
-
-    const found = findPersonsRow(sheet, VOTE_COLUMNS, book_id, author_name);
-    if (found) {
-      sheet.deleteRow(found.rowNumber);
-      return { ok: true, voted: false, vote_id: found.row.vote_id, book_id: book_id, author_name: author_name };
     }
 
     const vote = {
@@ -269,7 +287,12 @@ const WRITE_ACTIONS = {
       author_name: author_name,
       name_color: sanitizeColor(payload.name_color)
     };
-    sheet.appendRow(objectToRow(vote, VOTE_COLUMNS));
+    const removed = toggleRow(ss.getSheetByName("Votes"), VOTE_COLUMNS, function (row) {
+      return row.book_id === book_id && sameName(row.author_name, author_name);
+    }, vote);
+    if (removed) {
+      return { ok: true, voted: false, vote_id: removed.vote_id, book_id: book_id, author_name: author_name };
+    }
     return { ok: true, voted: true, vote: vote };
   },
 
@@ -282,36 +305,39 @@ const WRITE_ACTIONS = {
       page_number: Number(payload.page_number) || 1,
       comment_text: String(payload.comment_text || "").trim(),
       name_color: sanitizeColor(payload.name_color),
-      parent_id: String(payload.parent_id || "").trim(),
-      reactions: emptyReactions()
+      parent_id: String(payload.parent_id || "").trim()
     };
     if (!comment.book_id || !comment.author_name || !comment.comment_text) {
       return { ok: false, error: "Missing required comment fields." };
     }
-    const row = objectToRow(Object.assign({}, comment, { reactions: JSON.stringify(comment.reactions) }), COMMENT_COLUMNS);
-    ss.getSheetByName("Comments").appendRow(row);
+    ss.getSheetByName("Comments").appendRow(objectToRow(comment, COMMENT_COLUMNS));
+    comment.reactions = emptyReactions();
     return { ok: true, comment: comment };
   },
 
   toggleReaction: function (ss, payload) {
-    const sheet = ss.getSheetByName("Comments");
     const comment_id = String(payload.comment_id || "");
     const author_name = String(payload.author_name || "").trim();
     const reaction_type = String(payload.reaction_type || "");
     if (!comment_id || !author_name || ALLOWED_REACTIONS.indexOf(reaction_type) === -1) {
       return { ok: false, error: "Invalid reaction payload." };
     }
+    if (!findRowById(ss.getSheetByName("Comments"), COMMENT_COLUMNS, comment_id)) {
+      return { ok: false, error: "Comment not found." };
+    }
 
-    const found = findRowById(sheet, COMMENT_COLUMNS, comment_id);
-    if (!found) return { ok: false, error: "Comment not found." };
-
-    const reactions = parseReactions(found.row.reactions);
-    const list = reactions[reaction_type];
-    const others = list.filter(function (name) { return !sameName(name, author_name); });
-    reactions[reaction_type] = others.length < list.length ? others : others.concat([author_name]);
-
-    setCell(sheet, found.rowNumber, COMMENT_COLUMNS, "reactions", JSON.stringify(reactions));
-    return { ok: true, comment_id: comment_id, reactions: reactions };
+    const reaction = {
+      reaction_id: newId(),
+      comment_id: comment_id,
+      timestamp: new Date().toISOString(),
+      author_name: author_name,
+      reaction_type: reaction_type
+    };
+    toggleRow(ss.getSheetByName("Reactions"), REACTION_COLUMNS, function (row) {
+      const r = cleanReaction(row);
+      return r.comment_id === comment_id && r.reaction_type === reaction_type && sameName(r.author_name, author_name);
+    }, reaction);
+    return { ok: true, comment_id: comment_id, reactions: commentReactions(ss, comment_id) };
   },
 
   editComment: function (ss, payload) {
@@ -335,10 +361,11 @@ const WRITE_ACTIONS = {
     comment.comment_text = comment_text;
     setCell(sheet, found.rowNumber, COMMENT_COLUMNS, "page_number", comment.page_number);
     setCell(sheet, found.rowNumber, COMMENT_COLUMNS, "comment_text", comment.comment_text);
+    comment.reactions = commentReactions(ss, comment_id);
     return { ok: true, comment: comment };
   },
 
-  // Replies to a deleted comment become top-level comments.
+  // Replies to a deleted comment become top-level comments. Its reactions are deleted too.
   deleteComment: function (ss, payload) {
     const sheet = ss.getSheetByName("Comments");
     const comment_id = String(payload.comment_id || "");
@@ -358,6 +385,13 @@ const WRITE_ACTIONS = {
     for (let i = 1; i < rows.length; i++) {
       if (rowToObject(rows[i], COMMENT_COLUMNS).parent_id.trim() === comment_id) {
         setCell(sheet, i + 1, COMMENT_COLUMNS, "parent_id", "");
+      }
+    }
+    const reactionSheet = ss.getSheetByName("Reactions");
+    const reactionRows = reactionSheet.getDataRange().getValues();
+    for (let i = reactionRows.length - 1; i >= 1; i--) {
+      if (cleanReaction(rowToObject(reactionRows[i], REACTION_COLUMNS)).comment_id === comment_id) {
+        reactionSheet.deleteRow(i + 1);
       }
     }
     return { ok: true, comment_id: comment_id };
@@ -407,6 +441,66 @@ const WRITE_ACTIONS = {
     return { ok: true, progress: entry };
   }
 };
+
+// One-time move (2026-12): reactions used to be JSON in a "reactions" column at the end of Comments,
+// like {"plus1":["Sam"],"bang":[],"lol":[]}. Run this from the Apps Script editor (like setupSheets)
+// to copy them into the Reactions tab. It then empties the old cells, so running it again can't bring
+// back a reaction removed since (it only adds what's missing). Delete the empty column by hand.
+function migrateReactions() {
+  setupSheets();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const comments = ss.getSheetByName("Comments");
+  const rows = comments.getDataRange().getValues();
+  const column = rows[0].map(function (h) { return cellText(h).trim(); }).indexOf("reactions");
+  if (column === -1) {
+    Logger.log("Comments has no reactions column, so there's nothing to move.");
+    return;
+  }
+
+  const sheet = ss.getSheetByName("Reactions");
+  const existing = readRows(sheet, REACTION_COLUMNS, "comment_id", cleanReaction);
+  const added = [];
+  for (let i = 1; i < rows.length; i++) {
+    const comment_id = cellText(rows[i][0]).trim();
+    if (!comment_id) continue;
+    const old = parseOldReactions(rows[i][column]);
+    ALLOWED_REACTIONS.forEach(function (type) {
+      old[type].forEach(function (name) {
+        const author_name = name.trim();
+        const known = existing.some(function (r) {
+          return r.comment_id === comment_id && r.reaction_type === type && sameName(r.author_name, author_name);
+        });
+        if (!author_name || known) return;
+        // When the reaction was added wasn't recorded, so the timestamp is blank.
+        const reaction = { reaction_id: newId(), comment_id: comment_id, timestamp: "", author_name: author_name, reaction_type: type };
+        existing.push(reaction);
+        added.push(objectToRow(reaction, REACTION_COLUMNS));
+      });
+    });
+  }
+  if (added.length) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, added.length, REACTION_COLUMNS.length).setValues(added);
+  }
+  if (rows.length > 1) {
+    comments.getRange(2, column + 1, rows.length - 1, 1).setValues(rows.slice(1).map(function () { return [""]; }));
+  }
+  Logger.log("Added " + added.length + " reactions to the Reactions tab and emptied the old reactions " +
+    "column in Comments. Delete that column once the site shows the right reactions.");
+}
+
+function parseOldReactions(raw) {
+  const reactions = emptyReactions();
+  let parsed;
+  try {
+    parsed = JSON.parse(String(raw || "{}"));
+  } catch (e) {
+    return reactions;
+  }
+  ALLOWED_REACTIONS.forEach(function (type) {
+    if (parsed && Array.isArray(parsed[type])) reactions[type] = parsed[type].map(String);
+  });
+  return reactions;
+}
 
 function doGet() {
   return ContentService

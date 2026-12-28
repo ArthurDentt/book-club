@@ -1,5 +1,5 @@
 // Runs Code.gs in Node with minimal stand-ins for the Apps Script services it uses
-// (SpreadsheetApp, ContentService, LockService, PropertiesService, Utilities, UrlFetchApp).
+// (SpreadsheetApp, ContentService, LockService, PropertiesService, Utilities, UrlFetchApp, Logger).
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -55,6 +55,7 @@ function createSheet(rows) {
 function loadBackend({ sheets, properties = {}, pages = {} }) {
   const sheetObjs = Object.fromEntries(Object.entries(sheets).map(([name, rows]) => [name, createSheet(rows)]));
   const fetched = [];
+  const logs = [];
 
   function fetchUrl(url, options = {}, hops = 0) {
     fetched.push(url);
@@ -87,7 +88,8 @@ function loadBackend({ sheets, properties = {}, pages = {} }) {
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => properties[k] ?? null }) },
     Utilities: { getUuid: () => crypto.randomUUID() },
-    UrlFetchApp: { fetch: (url, options) => fetchUrl(url, options) }
+    UrlFetchApp: { fetch: (url, options) => fetchUrl(url, options) },
+    Logger: { log: (message) => logs.push(String(message)) }
   };
   vm.createContext(context);
   vm.runInContext(CODE, context);
@@ -95,6 +97,7 @@ function loadBackend({ sheets, properties = {}, pages = {} }) {
   return {
     sheets: sheetObjs,
     fetched, // every URL UrlFetchApp was asked for, in order
+    logs, // every Logger.log message, in order
     // Top-level functions from Code.gs, e.g. setupSheets, for calling them directly.
     fn: context,
     post(payload) {

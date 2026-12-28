@@ -105,13 +105,14 @@ The code assumes every tab exists. To create them, open the Apps Script editor
 **Run**. It adds any missing tabs and fills in blank header cells, and leaves everything else alone,
 so run it again whenever an update adds a column or tab.
 
-| Sheet    | Columns |
-| -------- | ------- |
-| Books    | `book_id`, `title`, `author`, `total_pages`, `status`, `description` |
-| Comments | `comment_id`, `book_id`, `timestamp`, `author_name`, `page_number`, `comment_text`, `name_color`, `parent_id`, `reactions` |
-| Reviews  | `review_id`, `book_id`, `timestamp`, `author_name`, `rating`, `name_color`, `review_text` |
-| Progress | `progress_id`, `book_id`, `timestamp`, `author_name`, `current_page`, `name_color` |
-| Votes    | `vote_id`, `book_id`, `timestamp`, `author_name`, `name_color` |
+| Sheet     | Columns |
+| --------- | ------- |
+| Books     | `book_id`, `title`, `author`, `total_pages`, `status`, `description` |
+| Comments  | `comment_id`, `book_id`, `timestamp`, `author_name`, `page_number`, `comment_text`, `name_color`, `parent_id` |
+| Reviews   | `review_id`, `book_id`, `timestamp`, `author_name`, `rating`, `name_color`, `review_text` |
+| Progress  | `progress_id`, `book_id`, `timestamp`, `author_name`, `current_page`, `name_color` |
+| Votes     | `vote_id`, `book_id`, `timestamp`, `author_name`, `name_color` |
+| Reactions | `reaction_id`, `comment_id`, `timestamp`, `author_name`, `reaction_type` (`plus1`, `bang` or `lol`) |
 
 ## Tests
 
