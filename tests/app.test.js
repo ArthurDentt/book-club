@@ -183,6 +183,33 @@ describe("library", () => {
     assert.match(listText("completed-book-list"), /Dune/);
     assert.equal(app.backend.db.books.find((b) => b.book_id === "b1").status, "Completed");
   });
+
+  test("reopening a completed book moves it back to Currently Reading", async () => {
+    app = await loadApp({ seed: seed() });
+    app.$("#completed-book-list .btn-toggle-status").click();
+    await app.settle();
+    assert.match(listText("active-book-list"), /Emma/);
+    assert.equal(app.backend.db.books.find((b) => b.book_id === "b2").status, "Active");
+  });
+
+  test("Start Reading moves a nominated book to Currently Reading", async () => {
+    app = await loadApp({ seed: seed() });
+    app.$$("#up-next-list .book-item").find((li) => li.textContent.includes("Ulysses")).querySelector(".btn-start-reading").click();
+    await app.settle();
+    assert.match(listText("active-book-list"), /Ulysses/);
+    assert.doesNotMatch(listText("up-next-list"), /Ulysses/);
+    assert.equal(app.backend.db.books.find((b) => b.book_id === "b3").status, "Active");
+  });
+
+  test("buttons act on the reloaded book after a refresh", async () => {
+    app = await loadApp({ seed: seed() });
+    app.$("#btn-refresh-books").click();
+    await app.settle();
+    app.$("#active-book-list .btn-toggle-status").click();
+    await app.settle();
+    assert.equal(app.state.books.find((b) => b.book_id === "b1").status, "Completed");
+    assert.match(listText("completed-book-list"), /Dune/);
+  });
 });
 
 describe("page address (routing)", () => {
@@ -445,13 +472,32 @@ describe("comments", () => {
     assert.ok(app.commentCard("early thoughts").querySelector(".react-plus1").classList.contains("reacted"));
   });
 
-  test("an unsent reply survives a re-render, and Cancel discards it", async () => {
+  test("a reaction redraws only that card's reactions", async () => {
+    app = await loadApp({ seed: seed() });
+    app.openBook("Dune");
+    app.commentCard("early thoughts").querySelector(".btn-reply").click();
+    const replyBox = app.$(".reply-text-input");
+    const otherCard = app.commentCard("my own note");
+
+    app.commentCard("fresh comment").querySelector(".react-plus1").click();
+    await app.settle();
+
+    const plus1 = app.commentCard("fresh comment").querySelector(".react-plus1");
+    assert.ok(plus1.classList.contains("reacted"));
+    assert.equal(plus1.querySelector(".react-count").textContent, "1");
+    assert.equal(plus1.title, "+1 from: Kyle");
+    // Same elements as before, so a reply being typed keeps its focus and cursor.
+    assert.equal(app.$(".reply-text-input"), replyBox);
+    assert.equal(app.commentCard("my own note"), otherCard);
+  });
+
+  test("an unsent reply survives a refresh, and Cancel discards it", async () => {
     app = await loadApp({ seed: seed() });
     app.openBook("Dune");
     app.commentCard("early thoughts").querySelector(".btn-reply").click();
     app.type(app.$(".reply-text-input"), "half-written reply");
 
-    app.commentCard("fresh comment").querySelector(".react-plus1").click();
+    app.$("#btn-refresh-comments").click();
     await app.settle();
     assert.equal(app.$(".reply-text-input").value, "half-written reply");
 
@@ -469,6 +515,38 @@ describe("comments", () => {
     app.$("#btn-refresh-comments").click();
     await app.settle();
     assert.equal(app.$(".edit-text-input").value, "work in progress");
+  });
+
+  test("the page boxes in edit and reply forms only take digits", async () => {
+    app = await loadApp({ seed: seed() });
+    app.openBook("Dune");
+    app.commentCard("my own note").querySelector(".btn-edit").click();
+    app.type(app.$(".edit-page-input"), "4a2");
+    assert.equal(app.$(".edit-page-input").value, "42");
+
+    app.commentCard("early thoughts").querySelector(".btn-reply").click();
+    app.type(app.$(".reply-page-input"), "7x");
+    assert.equal(app.$(".reply-page-input").value, "7");
+  });
+
+  test("a reply to a reply goes in the same thread", async () => {
+    app = await loadApp({
+      seed: {
+        ...seed(),
+        comments: [
+          ...seed().comments,
+          { comment_id: "c5", book_id: "b1", author_name: "Sam", page_number: 50, comment_text: "first reply", timestamp: OLD, parent_id: "c1" }
+        ]
+      }
+    });
+    app.openBook("Dune");
+    app.commentCard("first reply").querySelector(".btn-reply").click();
+    app.type(app.$(".reply-text-input"), "second reply");
+    app.submit(app.$(".reply-form"));
+    await app.settle();
+
+    assert.equal(app.callsTo("addComment")[0].parent_id, "c1");
+    assert.ok(app.commentCard("second reply").closest(".comment-thread").contains(app.commentCard("early thoughts")));
   });
 });
 

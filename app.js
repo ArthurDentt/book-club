@@ -151,10 +151,12 @@ function formatDate(isoStr) {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+function digitsOnly(inputEl) {
+  inputEl.value = inputEl.value.replace(/[^0-9]/g, "");
+}
+
 function enforceIntegerInput(inputEl) {
-  inputEl.addEventListener("input", () => {
-    inputEl.value = inputEl.value.replace(/[^0-9]/g, "");
-  });
+  inputEl.addEventListener("input", () => digitsOnly(inputEl));
 }
 
 function applyNameColor() {
@@ -569,9 +571,10 @@ function createStandardBookRow(book) {
 
   const li = document.createElement("li");
   li.className = `book-item${isCompleted ? " book-completed" : ""}`;
+  li.dataset.bookId = book.book_id;
   li.innerHTML = `
     <div>
-      <button class="cmd-btn book-title-btn" data-book-id="${escapeHtml(book.book_id)}">
+      <button class="cmd-btn book-title-btn" data-action="open-book">
         * ${escapeHtml(book.title)}
       </button>
       ${newCount > 0 ? `<span class="new-badge"> [${newCount} NEW]</span>` : ""}
@@ -585,31 +588,11 @@ function createStandardBookRow(book) {
       <span>
         ${ratingHtml}${savedPage > 0 ? `<span class="glow-gold">p.${savedPage}</span> | ` : ""}${bookComments.length} thought${bookComments.length === 1 ? "" : "s"}
       </span>
-      <button type="button" class="cmd-btn cmd-small cmd-dim btn-toggle-status">
+      <button type="button" class="cmd-btn cmd-small cmd-dim btn-toggle-status" data-action="set-status" data-status="${isCompleted ? "Active" : "Completed"}">
         ${isCompleted ? "[ Reopen ]" : "[ Mark Completed ]"}
       </button>
     </div>
   `;
-
-  li.querySelector(".book-title-btn").addEventListener("click", () => {
-    navigate(bookHref(book.book_id));
-  });
-
-  const toggleStatusBtn = li.querySelector(".btn-toggle-status");
-  toggleStatusBtn.addEventListener("click", () =>
-    runOnce(`status:${book.book_id}`, toggleStatusBtn, async () => {
-      const nextStatus = isCompleted ? "Active" : "Completed";
-      try {
-        await apiRequest("updateBookStatus", { book_id: book.book_id, status: nextStatus });
-        book.status = nextStatus;
-        renderBooks();
-        showMessage(`Moved "${book.title}" to ${nextStatus}.`);
-      } catch (err) {
-        showMessage(err.message, true);
-      }
-    })
-  );
-
   return li;
 }
 
@@ -651,9 +634,10 @@ function renderBooks() {
 
       const li = document.createElement("li");
       li.className = "book-item";
+      li.dataset.bookId = book.book_id;
       li.innerHTML = `
         <div>
-          <button class="cmd-btn book-title-btn">? ${escapeHtml(book.title)}</button>
+          <button class="cmd-btn book-title-btn" data-action="open-book">? ${escapeHtml(book.title)}</button>
           <div class="dim">
             by ${escapeHtml(book.author)}
             ${book.total_pages ? `| ${escapeHtml(book.total_pages)} pages` : ""}
@@ -665,57 +649,14 @@ function renderBooks() {
           </div>
         </div>
         <div class="book-right-meta">
-          <button type="button" class="cmd-btn vote-btn${hasVoted ? " voted" : ""}">
+          <button type="button" class="cmd-btn vote-btn${hasVoted ? " voted" : ""}" data-action="vote">
             ${hasVoted ? "[ Voted ✓ ]" : "[ + Vote ]"}
           </button>
-          <button type="button" class="cmd-btn cmd-small cmd-dim btn-start-reading">
+          <button type="button" class="cmd-btn cmd-small cmd-dim btn-start-reading" data-action="set-status" data-status="Active">
             [ Start Reading ]
           </button>
         </div>
       `;
-
-      li.querySelector(".book-title-btn").addEventListener("click", () => {
-        navigate(bookHref(book.book_id));
-      });
-
-      const voteBtn = li.querySelector(".vote-btn");
-      voteBtn.addEventListener("click", () =>
-        runOnce(`vote:${book.book_id}`, voteBtn, async () => {
-          try {
-            const res = await apiRequest("toggleVote", {
-              book_id: book.book_id,
-              author_name: state.userName.trim()
-            });
-            if (res.voted) {
-              state.votes.push(res.vote);
-              showMessage(`Voted for "${book.title}"!`);
-            } else {
-              state.votes = state.votes.filter(
-                (v) => !(String(v.book_id) === String(book.book_id) && sameName(v.author_name, state.userName))
-              );
-              showMessage(`Removed your vote for "${book.title}".`);
-            }
-            renderBooks();
-          } catch (err) {
-            showMessage(err.message, true);
-          }
-        })
-      );
-
-      const startReadingBtn = li.querySelector(".btn-start-reading");
-      startReadingBtn.addEventListener("click", () =>
-        runOnce(`status:${book.book_id}`, startReadingBtn, async () => {
-          try {
-            await apiRequest("updateBookStatus", { book_id: book.book_id, status: "Active" });
-            book.status = "Active";
-            renderBooks();
-            showMessage(`Moved "${book.title}" to Active.`);
-          } catch (err) {
-            showMessage(err.message, true);
-          }
-        })
-      );
-
       el.upNextList.appendChild(li);
     });
   }
@@ -728,6 +669,60 @@ function renderBooks() {
   }
 
   watchDescriptions();
+}
+
+// --- Book List Actions ---
+// The lists share one click listener (see Event Listeners). Each row says which book it is
+// (data-book-id) and each button what it does (data-action), so rows are plain HTML.
+function handleBookAction(button) {
+  const id = button.closest(".book-item").dataset.bookId;
+  const book = state.books.find((b) => String(b.book_id) === id);
+  if (!book) return;
+  const action = button.dataset.action;
+
+  if (action === "open-book") {
+    navigate(bookHref(book.book_id));
+  } else if (action === "set-status") {
+    setBookStatus(book, button.dataset.status, button);
+  } else if (action === "vote") {
+    toggleVote(book, button);
+  }
+}
+
+function setBookStatus(book, status, button) {
+  runOnce(`status:${book.book_id}`, button, async () => {
+    try {
+      await apiRequest("updateBookStatus", { book_id: book.book_id, status });
+      book.status = status;
+      renderBooks();
+      showMessage(`Moved "${book.title}" to ${status}.`);
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
+}
+
+function toggleVote(book, button) {
+  runOnce(`vote:${book.book_id}`, button, async () => {
+    try {
+      const res = await apiRequest("toggleVote", {
+        book_id: book.book_id,
+        author_name: state.userName.trim()
+      });
+      if (res.voted) {
+        state.votes.push(res.vote);
+        showMessage(`Voted for "${book.title}"!`);
+      } else {
+        state.votes = state.votes.filter(
+          (v) => !(String(v.book_id) === String(book.book_id) && sameName(v.author_name, state.userName))
+        );
+        showMessage(`Removed your vote for "${book.title}".`);
+      }
+      renderBooks();
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
 }
 
 function openBook(bookId) {
@@ -917,26 +912,75 @@ function renderFamilyProgress(book) {
 }
 
 // --- Render Single Comment Card (Top-level or Reply) ---
+// Cards are plain HTML: the feed has one listener each for clicks, typing and submits (see
+// Comment Feed Actions). Each card says which comment it is (data-comment-id) and which thread a
+// reply to it goes in (data-root-id), and each button what it does (data-action).
+function reactionsHtml(c) {
+  const reactions = c.reactions || {};
+  const button = (type, label, name) => {
+    const names = Array.isArray(reactions[type]) ? reactions[type] : [];
+    const mine = names.some((n) => sameName(n, state.userName));
+    const title = names.length ? `${name} from: ${names.join(", ")}` : `React with ${name}`;
+    return `
+        <button type="button" class="react-btn react-${type}${mine ? " reacted" : ""}" data-action="react" data-react="${type}" title="${escapeHtml(title)}">
+          ${label}${names.length > 0 ? `<span class="react-count">${names.length}</span>` : ""}
+        </button>`;
+  };
+  return `
+      <div class="reactions-group">
+        ${button("plus1", "+1", "+1")}
+        ${button("bang", "!", "!")}
+        ${button("lol", `<span class="name-rainbow bold">lol</span>`, "lol")}
+      </div>`;
+}
+
+function editFormHtml(c) {
+  const draft = state.editDrafts[c.comment_id];
+  return `
+    <form class="inline-sub-form edit-comment-form" data-form="edit">
+      <div class="form-row compact">
+        <label class="dim">Page #:</label>
+        <input type="text" name="page" class="short-input edit-page-input" inputmode="numeric" pattern="[0-9]*" value="${escapeHtml(draft ? draft.page : c.page_number)}" required />
+      </div>
+      <textarea name="text" class="edit-text-input" rows="3" required>${escapeHtml(draft ? draft.text : c.comment_text)}</textarea>
+      <div class="form-actions">
+        <button type="submit" class="cmd-btn bold">[ Save ]</button>
+        <button type="button" class="cmd-btn cmd-dim btn-cancel-edit" data-action="cancel-edit">[ Cancel ]</button>
+      </div>
+    </form>
+  `;
+}
+
+function replyFormHtml(c) {
+  const draft = state.replyDrafts[c.comment_id];
+  return `
+    <form class="inline-sub-form reply-form" data-form="reply">
+      <div class="inline-inputs">
+        <span class="dim">Replying as <span class="bold name-${escapeHtml(state.nameColor)}">@${escapeHtml(state.userName)}</span></span>
+        <div class="form-row compact">
+          <label class="dim">Page #:</label>
+          <input type="text" name="page" class="short-input reply-page-input" inputmode="numeric" pattern="[0-9]*" value="${escapeHtml(draft ? draft.page : c.page_number)}" required />
+        </div>
+      </div>
+      <textarea name="text" class="reply-text-input" rows="2" required placeholder="Write a reply... (Markdown supported)">${escapeHtml(draft ? draft.text : "")}</textarea>
+      <div class="form-actions">
+        <button type="submit" class="cmd-btn bold">[ Post Reply ]</button>
+        <button type="button" class="cmd-btn cmd-dim btn-cancel-reply" data-action="cancel-reply">[ Cancel ]</button>
+      </div>
+    </form>
+  `;
+}
+
 function createCommentCardElement(c, isReply, rootId) {
   const color = colorOf(c.author_name);
   const authorClass = color ? `comment-author name-${color}` : "comment-author";
   const isOwner = sameName(c.author_name, state.userName);
   const showNew = isCommentNew(c, state.sessionCutoff);
 
-  const reactions = c.reactions || { plus1: [], bang: [], lol: [] };
-  const plus1List = Array.isArray(reactions.plus1) ? reactions.plus1 : [];
-  const bangList = Array.isArray(reactions.bang) ? reactions.bang : [];
-  const lolList = Array.isArray(reactions.lol) ? reactions.lol : [];
-  const hasPlus1 = plus1List.some((n) => sameName(n, state.userName));
-  const hasBang = bangList.some((n) => sameName(n, state.userName));
-  const hasLol = lolList.some((n) => sameName(n, state.userName));
-
   const card = document.createElement("article");
   card.className = isReply ? "comment-card comment-reply" : "comment-card";
-
-  const isEditing = state.editingCommentId === c.comment_id;
-  const isConfirmingDelete = state.confirmDeleteId === c.comment_id;
-  const isReplying = state.replyingToCommentId === c.comment_id;
+  card.dataset.commentId = c.comment_id;
+  card.dataset.rootId = rootId;
 
   const headerHtml = `
     <div class="comment-header">
@@ -947,248 +991,194 @@ function createCommentCardElement(c, isReply, rootId) {
     </div>
   `;
 
-  if (isEditing) {
-    const editDraft = state.editDrafts[c.comment_id];
-    card.innerHTML = `
-      ${headerHtml}
-      <form class="inline-sub-form edit-comment-form">
-        <div class="form-row compact">
-          <label class="dim">Page #:</label>
-          <input type="text" class="short-input edit-page-input" inputmode="numeric" pattern="[0-9]*" value="${escapeHtml(editDraft ? editDraft.page : c.page_number)}" required />
-        </div>
-        <textarea class="edit-text-input" rows="3" required>${escapeHtml(editDraft ? editDraft.text : c.comment_text)}</textarea>
-        <div class="form-actions">
-          <button type="submit" class="cmd-btn bold">[ Save ]</button>
-          <button type="button" class="cmd-btn cmd-dim btn-cancel-edit">[ Cancel ]</button>
-        </div>
-      </form>
-    `;
-
-    const editForm = card.querySelector(".edit-comment-form");
-    const editPageInput = card.querySelector(".edit-page-input");
-    const editTextInput = card.querySelector(".edit-text-input");
-    enforceIntegerInput(editPageInput);
-
-    // Keep unsaved edits in state so re-renders (reactions, refresh, etc.) don't wipe them.
-    editForm.addEventListener("input", () => {
-      state.editDrafts[c.comment_id] = { page: editPageInput.value, text: editTextInput.value };
-    });
-
-    card.querySelector(".btn-cancel-edit").addEventListener("click", () => {
-      delete state.editDrafts[c.comment_id];
-      state.editingCommentId = null;
-      renderReadingView();
-    });
-
-    editForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      runOnce(`edit:${c.comment_id}`, editForm.querySelector('[type="submit"]'), async () => {
-        const newPage = parseInt(editPageInput.value.trim(), 10);
-        const newText = editTextInput.value.trim();
-
-        if (isNaN(newPage) || newPage < 1 || !newText) {
-          showMessage("Please enter a valid page number (1 or higher) and text.", true);
-          return;
-        }
-
-        try {
-          const res = await apiRequest("editComment", {
-            comment_id: c.comment_id,
-            author_name: state.userName.trim(),
-            page_number: newPage,
-            comment_text: newText
-          });
-          const idx = state.comments.findIndex((item) => item.comment_id === c.comment_id);
-          if (idx !== -1) state.comments[idx] = res.comment;
-          delete state.editDrafts[c.comment_id];
-          state.editingCommentId = null;
-          renderReadingView();
-          showMessage("Thought updated.");
-        } catch (err) {
-          showMessage(err.message, true);
-        }
-      });
-    });
-
+  if (state.editingCommentId === c.comment_id) {
+    card.innerHTML = headerHtml + editFormHtml(c);
     return card;
   }
 
+  const isConfirmingDelete = state.confirmDeleteId === c.comment_id;
   card.innerHTML = `
     ${headerHtml}
     <div class="comment-body">${renderMarkdown(c.comment_text)}</div>
     <div class="comment-actions">
-      <div class="reactions-group">
-        <button type="button" class="react-btn react-plus1${hasPlus1 ? " reacted" : ""}" data-react="plus1" title="${escapeHtml(plus1List.length ? `+1 from: ${plus1List.join(", ")}` : "React with +1")}">
-          +1${plus1List.length > 0 ? `<span class="react-count">${plus1List.length}</span>` : ""}
-        </button>
-        <button type="button" class="react-btn react-bang${hasBang ? " reacted" : ""}" data-react="bang" title="${escapeHtml(bangList.length ? `! from: ${bangList.join(", ")}` : "React with !")}">
-          !${bangList.length > 0 ? `<span class="react-count">${bangList.length}</span>` : ""}
-        </button>
-        <button type="button" class="react-btn react-lol${hasLol ? " reacted" : ""}" data-react="lol" title="${escapeHtml(lolList.length ? `lol from: ${lolList.join(", ")}` : "React with lol")}">
-          <span class="name-rainbow bold">lol</span>${lolList.length > 0 ? `<span class="react-count">${lolList.length}</span>` : ""}
-        </button>
-      </div>
-      <button type="button" class="cmd-btn cmd-small btn-reply">[ Reply ]</button>
+      ${reactionsHtml(c)}
+      <button type="button" class="cmd-btn cmd-small btn-reply" data-action="reply">[ Reply ]</button>
       ${
         isOwner && !isConfirmingDelete
-          ? `<button type="button" class="cmd-btn cmd-small cmd-dim btn-edit">[ Edit ]</button>
-             <button type="button" class="cmd-btn cmd-small cmd-danger btn-delete">[ Delete ]</button>`
+          ? `<button type="button" class="cmd-btn cmd-small cmd-dim btn-edit" data-action="edit">[ Edit ]</button>
+             <button type="button" class="cmd-btn cmd-small cmd-danger btn-delete" data-action="delete">[ Delete ]</button>`
           : ""
       }
       ${
         isOwner && isConfirmingDelete
-          ? `<button type="button" class="cmd-btn cmd-small cmd-danger bold btn-confirm-delete">[ Confirm Delete? ]</button>
-             <button type="button" class="cmd-btn cmd-small cmd-dim btn-cancel-delete">[ Cancel ]</button>`
+          ? `<button type="button" class="cmd-btn cmd-small cmd-danger bold btn-confirm-delete" data-action="confirm-delete">[ Confirm Delete? ]</button>
+             <button type="button" class="cmd-btn cmd-small cmd-dim btn-cancel-delete" data-action="cancel-delete">[ Cancel ]</button>`
           : ""
       }
     </div>
+    ${state.replyingToCommentId === c.comment_id ? replyFormHtml(c) : ""}
   `;
+  return card;
+}
 
-  card.querySelectorAll(".react-btn").forEach((btn) => {
-    const reaction_type = btn.dataset.react;
-    btn.addEventListener("click", () =>
-      runOnce(`react:${c.comment_id}:${reaction_type}`, btn, async () => {
-        try {
-          const res = await apiRequest("toggleReaction", {
-            comment_id: c.comment_id,
-            author_name: state.userName.trim(),
-            reaction_type
-          });
-          c.reactions = res.reactions;
-          renderReadingView();
-        } catch (err) {
-          showMessage(err.message, true);
-        }
-      })
-    );
-  });
+// --- Comment Feed Actions ---
+function findComment(commentId) {
+  return state.comments.find((c) => String(c.comment_id) === String(commentId));
+}
 
-  card.querySelector(".btn-reply").addEventListener("click", () => {
+function handleCommentAction(button) {
+  const c = findComment(button.closest(".comment-card").dataset.commentId);
+  if (!c) return;
+  const action = button.dataset.action;
+
+  if (action === "react") {
+    toggleReaction(c.comment_id, button.dataset.react, button);
+    return;
+  }
+  if (action === "confirm-delete") {
+    deleteComment(c.comment_id, button);
+    return;
+  }
+
+  if (action === "reply") {
     state.editingCommentId = null;
     state.confirmDeleteId = null;
-    state.replyingToCommentId = isReplying ? null : c.comment_id;
-    renderReadingView();
-  });
-
-  if (isOwner && !isConfirmingDelete) {
-    card.querySelector(".btn-edit").addEventListener("click", () => {
-      state.replyingToCommentId = null;
-      state.confirmDeleteId = null;
-      state.editingCommentId = c.comment_id;
-      renderReadingView();
-    });
-
-    card.querySelector(".btn-delete").addEventListener("click", () => {
-      state.confirmDeleteId = c.comment_id;
-      renderReadingView();
-    });
+    state.replyingToCommentId = state.replyingToCommentId === c.comment_id ? null : c.comment_id;
+  } else if (action === "cancel-reply") {
+    delete state.replyDrafts[c.comment_id];
+    state.replyingToCommentId = null;
+  } else if (action === "edit") {
+    state.replyingToCommentId = null;
+    state.confirmDeleteId = null;
+    state.editingCommentId = c.comment_id;
+  } else if (action === "cancel-edit") {
+    delete state.editDrafts[c.comment_id];
+    state.editingCommentId = null;
+  } else if (action === "delete") {
+    state.confirmDeleteId = c.comment_id;
+  } else if (action === "cancel-delete") {
+    state.confirmDeleteId = null;
   }
+  renderReadingView();
+}
 
-  if (isOwner && isConfirmingDelete) {
-    card.querySelector(".btn-cancel-delete").addEventListener("click", () => {
-      state.confirmDeleteId = null;
-      renderReadingView();
-    });
-
-    const confirmDeleteBtn = card.querySelector(".btn-confirm-delete");
-    confirmDeleteBtn.addEventListener("click", () =>
-      runOnce(`delete:${c.comment_id}`, confirmDeleteBtn, async () => {
-        try {
-          await apiRequest("deleteComment", {
-            comment_id: c.comment_id,
-            author_name: state.userName.trim()
-          });
-          state.comments = state.comments
-            .filter((item) => item.comment_id !== c.comment_id)
-            .map((item) =>
-              item.parent_id === c.comment_id ? { ...item, parent_id: "" } : item
-            );
-          delete state.replyDrafts[c.comment_id];
-          delete state.editDrafts[c.comment_id];
-          state.confirmDeleteId = null;
-          renderReadingView();
-          showMessage("Thought deleted.");
-        } catch (err) {
-          showMessage(err.message, true);
-        }
-      })
-    );
-  }
-
-  if (isReplying) {
-    const replyDraft = state.replyDrafts[c.comment_id];
-    const replyForm = document.createElement("form");
-    replyForm.className = "inline-sub-form";
-    replyForm.innerHTML = `
-      <div class="inline-inputs">
-        <span class="dim">Replying as <span class="bold name-${escapeHtml(state.nameColor)}">@${escapeHtml(state.userName)}</span></span>
-        <div class="form-row compact">
-          <label class="dim">Page #:</label>
-          <input type="text" class="short-input reply-page-input" inputmode="numeric" pattern="[0-9]*" value="${escapeHtml(replyDraft ? replyDraft.page : c.page_number)}" required />
-        </div>
-      </div>
-      <textarea class="reply-text-input" rows="2" required placeholder="Write a reply... (Markdown supported)">${escapeHtml(replyDraft ? replyDraft.text : "")}</textarea>
-      <div class="form-actions">
-        <button type="submit" class="cmd-btn bold">[ Post Reply ]</button>
-        <button type="button" class="cmd-btn cmd-dim btn-cancel-reply">[ Cancel ]</button>
-      </div>
-    `;
-
-    const replyPageInput = replyForm.querySelector(".reply-page-input");
-    const replyTextInput = replyForm.querySelector(".reply-text-input");
-    enforceIntegerInput(replyPageInput);
-
-    // Keep unsaved replies in state so re-renders (reactions, refresh, etc.) don't wipe them.
-    replyForm.addEventListener("input", () => {
-      state.replyDrafts[c.comment_id] = { page: replyPageInput.value, text: replyTextInput.value };
-    });
-
-    replyForm.querySelector(".btn-cancel-reply").addEventListener("click", () => {
-      delete state.replyDrafts[c.comment_id];
-      state.replyingToCommentId = null;
-      renderReadingView();
-    });
-
-    replyForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      runOnce(`reply:${c.comment_id}`, replyForm.querySelector('[type="submit"]'), async () => {
-        const page_number = parseInt(replyPageInput.value.trim(), 10);
-        const comment_text = replyTextInput.value.trim();
-
-        if (isNaN(page_number) || page_number < 1 || !comment_text) {
-          showMessage("Please enter a valid page number (1 or higher) and a reply.", true);
-          return;
-        }
-
-        try {
-          const res = await apiRequest("addComment", {
-            book_id: state.activeBookId,
-            author_name: state.userName.trim(),
-            page_number,
-            comment_text,
-            parent_id: rootId
-          });
-          state.comments.push(res.comment);
-          delete state.replyDrafts[c.comment_id];
-          state.replyingToCommentId = null;
-
-          const currentProgress = Number(state.progress[state.activeBookId] ?? 0);
-          if (page_number > currentProgress) {
-            await saveProgressEverywhere(state.activeBookId, page_number);
-          }
-
-          renderReadingView();
-          showMessage(`Reply posted for page ${page_number}.`);
-        } catch (err) {
-          showMessage(err.message, true);
-        }
+// Only redraws the reactions on that one card, so the rest of the feed (and any reply or edit
+// being typed) is left alone.
+function toggleReaction(commentId, reaction_type, button) {
+  runOnce(`react:${commentId}:${reaction_type}`, button, async () => {
+    try {
+      const res = await apiRequest("toggleReaction", {
+        comment_id: commentId,
+        author_name: state.userName.trim(),
+        reaction_type
       });
-    });
+      const c = findComment(commentId);
+      if (!c) return;
+      c.reactions = res.reactions;
+      const card = [...el.commentsFeed.querySelectorAll(".comment-card")].find(
+        (item) => item.dataset.commentId === String(commentId)
+      );
+      const group = card && card.querySelector(".reactions-group");
+      if (group) group.outerHTML = reactionsHtml(c);
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
+}
 
-    card.appendChild(replyForm);
-  }
+function deleteComment(commentId, button) {
+  runOnce(`delete:${commentId}`, button, async () => {
+    try {
+      await apiRequest("deleteComment", {
+        comment_id: commentId,
+        author_name: state.userName.trim()
+      });
+      state.comments = state.comments
+        .filter((item) => item.comment_id !== commentId)
+        .map((item) =>
+          item.parent_id === commentId ? { ...item, parent_id: "" } : item
+        );
+      delete state.replyDrafts[commentId];
+      delete state.editDrafts[commentId];
+      state.confirmDeleteId = null;
+      renderReadingView();
+      showMessage("Thought deleted.");
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
+}
 
-  return card;
+// Keep unsaved edits and replies in state so re-renders (refresh, posting, changing your page)
+// don't wipe them.
+function saveCommentDraft(form) {
+  const { page, text } = form.elements;
+  const drafts = form.dataset.form === "edit" ? state.editDrafts : state.replyDrafts;
+  drafts[form.closest(".comment-card").dataset.commentId] = { page: page.value, text: text.value };
+}
+
+function saveEdit(form, commentId) {
+  runOnce(`edit:${commentId}`, form.querySelector('[type="submit"]'), async () => {
+    const newPage = parseInt(form.elements.page.value.trim(), 10);
+    const newText = form.elements.text.value.trim();
+
+    if (isNaN(newPage) || newPage < 1 || !newText) {
+      showMessage("Please enter a valid page number (1 or higher) and text.", true);
+      return;
+    }
+
+    try {
+      const res = await apiRequest("editComment", {
+        comment_id: commentId,
+        author_name: state.userName.trim(),
+        page_number: newPage,
+        comment_text: newText
+      });
+      const idx = state.comments.findIndex((item) => item.comment_id === commentId);
+      if (idx !== -1) state.comments[idx] = res.comment;
+      delete state.editDrafts[commentId];
+      state.editingCommentId = null;
+      renderReadingView();
+      showMessage("Thought updated.");
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
+}
+
+function postReply(form, commentId, rootId) {
+  runOnce(`reply:${commentId}`, form.querySelector('[type="submit"]'), async () => {
+    const page_number = parseInt(form.elements.page.value.trim(), 10);
+    const comment_text = form.elements.text.value.trim();
+
+    if (isNaN(page_number) || page_number < 1 || !comment_text) {
+      showMessage("Please enter a valid page number (1 or higher) and a reply.", true);
+      return;
+    }
+
+    try {
+      const res = await apiRequest("addComment", {
+        book_id: state.activeBookId,
+        author_name: state.userName.trim(),
+        page_number,
+        comment_text,
+        parent_id: rootId
+      });
+      state.comments.push(res.comment);
+      delete state.replyDrafts[commentId];
+      state.replyingToCommentId = null;
+
+      const currentProgress = Number(state.progress[state.activeBookId] ?? 0);
+      if (page_number > currentProgress) {
+        await saveProgressEverywhere(state.activeBookId, page_number);
+      }
+
+      renderReadingView();
+      showMessage(`Reply posted for page ${page_number}.`);
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+  });
 }
 
 // --- Render Reading / Spoiler-Shield View ---
@@ -1325,6 +1315,38 @@ document.addEventListener("click", (e) => {
   } else {
     state.expandedDescriptions.delete(wrap.dataset.bookId);
     updateDescriptionFit(wrap);
+  }
+});
+
+[el.activeBookList, el.upNextList, el.completedBookList].forEach((list) => {
+  list.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-action]");
+    if (button) handleBookAction(button);
+  });
+});
+
+el.commentsFeed.addEventListener("click", (e) => {
+  const button = e.target.closest("[data-action]");
+  if (button) handleCommentAction(button);
+});
+
+el.commentsFeed.addEventListener("input", (e) => {
+  const form = e.target.closest("form");
+  if (!form) return;
+  if (e.target === form.elements.page) digitsOnly(e.target);
+  saveCommentDraft(form);
+});
+
+el.commentsFeed.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const card = form.closest(".comment-card");
+  const c = findComment(card.dataset.commentId);
+  if (!c) return;
+  if (form.dataset.form === "edit") {
+    saveEdit(form, c.comment_id);
+  } else {
+    postReply(form, c.comment_id, card.dataset.rootId);
   }
 });
 
