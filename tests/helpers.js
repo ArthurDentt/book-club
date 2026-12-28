@@ -73,9 +73,23 @@ function createFakeBackend(seed = {}) {
       return { comment: structuredClone(c) };
     },
 
+    // A comment with replies becomes a placeholder; otherwise it's removed, along with a
+    // placeholder it was the last reply to.
     deleteComment: (b) => {
-      db.comments = db.comments.filter((x) => x.comment_id !== b.comment_id);
-      return {};
+      const hasReplies = (id) => db.comments.some((x) => x.parent_id === id);
+      const c = db.comments.find((x) => x.comment_id === b.comment_id);
+      if (hasReplies(c.comment_id)) {
+        Object.assign(c, { author_name: "", comment_text: "", reactions: { plus1: [], bang: [], lol: [] } });
+        return { removed: [], placeholder: structuredClone(c) };
+      }
+      db.comments = db.comments.filter((x) => x !== c);
+      const removed = [c.comment_id];
+      const parent = db.comments.find((x) => x.comment_id === c.parent_id);
+      if (parent && !parent.comment_text && !hasReplies(parent.comment_id)) {
+        db.comments = db.comments.filter((x) => x !== parent);
+        removed.push(parent.comment_id);
+      }
+      return { removed, placeholder: null };
     },
 
     toggleReaction: (b) => {
